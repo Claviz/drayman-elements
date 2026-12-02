@@ -228,6 +228,21 @@ export class NebulaComponent implements AfterViewInit, OnChanges, OnDestroy {
     }
   }
 
+  // A theme that names no font takes the page's, as the text around the chart does: charts set
+  // their font on each label, so they don't inherit it. Read when the chart is built.
+  private async themeWithPageFont() {
+    const theme = this.theme;
+    const fontFamily = theme?.fontFamily ? '' : getComputedStyle(this.vizEl.nativeElement).fontFamily;
+    if (!fontFamily) return theme;
+    // Labels are measured in the font, so a web font still on its way is waited for, for a second
+    // at most: a chart in the fallback font is better than a late one.
+    await Promise.race([
+      (document as any).fonts?.load(`12px ${fontFamily}`).catch(() => { }),
+      new Promise(resolve => setTimeout(resolve, 1000)),
+    ]);
+    return { ...theme, fontFamily };
+  }
+
   private async renderLayout(layout: any, revision: number) {
     // A new chart is built only for the first layout, another chart type, or a selection the
     // chart still holds although the server ended it (rebuilding drops it).
@@ -429,7 +444,7 @@ export class NebulaComponent implements AfterViewInit, OnChanges, OnDestroy {
     const themes = [
       {
         id: 'customTheme',
-        load: async () => this.theme,
+        load: () => this.themeWithPageFont(),
       },
     ];
     // Opacity keeps the replacement measurable while the current chart stays visible.

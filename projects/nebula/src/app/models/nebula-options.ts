@@ -28,6 +28,7 @@ export interface DraymanNebula {
     /**
      * Custom JSON theme for the viz.
      * Structure can be found here - https://help.qlik.com/en-US/sense-developer/Subsystems/Extensions/Content/Sense_Extensions/CustomThemes/custom-themes-properties.htm.
+     * A theme that names no `fontFamily` takes the page's font when the chart is built.
      */
     theme: any;
     /**
