@@ -92,8 +92,17 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
   stickyContainerStyle: any = {};
   cellMatrix: GridCell[][] = [];
   colPrefix: number[] = [];
+  // The scroll box's position and size, measured in event handlers and lifecycle hooks. Drawing
+  // reads only these: measuring the box while Angular adds cells makes the browser style the new
+  // cells before their own styles are set, so they fade in from transparent through the cells'
+  // transition and the cells below show through.
+  viewport = { top: 0, left: 0, height: 0, width: 0 };
   scrollSub: Subscription;
   nativeScrollSubscription: Subscription;
+  // Fires after layout whenever the scroll box's content size changes, also when a vertical scrollbar comes or goes
+  // and when a hidden grid is shown, which the outer-box resize event misses.
+  viewportObserver: ResizeObserver;
+  viewportFrame: number;
   cellItemCache = new WeakMap<any, { sanitized: SafeHtml, parsedValue: string }>();
   // A missing grid counts as empty, as before.
   private gridJson = JSON.stringify({});
@@ -116,26 +125,39 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
 
   get _cellHeight(): number {
     if (this.cellHeight != null) return this.cellHeight;
-    const h = this.containerRef?.nativeElement?.clientHeight;
-    return (h != null && this.rowCount > 0) ? h / this.rowCount : 0;
+    return this.rowCount > 0 ? this.viewport.height / this.rowCount : 0;
   }
 
   get _cellWidth(): number {
     if (this.cellWidth != null) return this.cellWidth;
-    const usableWidth = this.usableClientWidth;
-    return (usableWidth != null && this.columnCount > 0) ? usableWidth / this.columnCount : 0;
+    return this.columnCount > 0 ? this.viewport.width / this.columnCount : 0;
   }
 
-  onNativeScroll() {
-    const el = this.containerRef.nativeElement;
-    const scrollTop = el.scrollTop;
-    const scrollLeft = el.scrollLeft;
-    this.updateVisibleWindow(scrollTop, scrollLeft);
+  // Height first: the usable width depends on whether the rows need a vertical scrollbar.
+  measureViewport() {
+    const el = this.containerRef?.nativeElement;
+    if (!el) return;
+    this.viewport.top = el.scrollTop;
+    this.viewport.left = el.scrollLeft;
+    this.viewport.height = el.clientHeight;
+    this.viewport.width = this.usableClientWidth;
   }
 
-  updateVisibleWindow(scrollTop: number, scrollLeft: number) {
-    const vh = this.containerRef.nativeElement.clientHeight;
-    const vw = this.usableClientWidth;
+  // Layout is done when the observer fires, so measuring styles no cell early. Drawing waits for the next frame: a
+  // redraw that resizes the box inside the callback would be reported as a ResizeObserver loop.
+  onViewportResized() {
+    const { height, width } = this.viewport;
+    this.measureViewport();
+    if (this.viewport.height === height && this.viewport.width === width) return;
+    cancelAnimationFrame(this.viewportFrame);
+    this.viewportFrame = requestAnimationFrame(() => this.ngZone.run(() => {
+      this.updateVisibleWindow();
+      this.cdr.markForCheck();
+    }));
+  }
+
+  updateVisibleWindow() {
+    const { top: scrollTop, left: scrollLeft, height: vh, width: vw } = this.viewport;
 
     this.rebuildColPrefix();
 
@@ -193,10 +215,10 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
       height: '100%',
       ...(this.gridStyle || {})
     };
-    this.updateStickyContainer(scrollTop, scrollLeft);
+    this.updateStickyContainer();
   }
 
-  updateStickyContainer(scrollTop: number, scrollLeft: number) {
+  updateStickyContainer() {
     this.stickyContainerStyle = {
       position: 'absolute',
       width: `${this.spacerWidth}px`,
@@ -206,7 +228,7 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
     };
   }
 
-  getStickyCellStyle(cell: GridCell, scrollTop: number, scrollLeft: number) {
+  getStickyCellStyle(cell: GridCell) {
     const base = this.getCellStyle(cell);
     const style: any = { ...base };
 
@@ -220,11 +242,6 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
       style.left = '0';
       style.position = 'sticky';
       style.zIndex = 5;
-    }
-
-    if (cell.cellStyle?.sticky === 'left' || cell.cellStyle?.sticky === 'top-left') {
-      style.transform = `translate3d(${scrollLeft}px, 0, 0)`;
-      style.willChange = 'transform';
     }
 
     return style;
@@ -351,6 +368,8 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
     if (this.nativeScrollSubscription) {
       this.nativeScrollSubscription.unsubscribe();
     }
+    this.viewportObserver?.disconnect();
+    cancelAnimationFrame(this.viewportFrame);
   }
 
   getSanitized(cellItem: any): SafeHtml {
@@ -477,7 +496,10 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
     this.onContentButtonClick?.({ cell, button });
   }
 
+  // The observer sees the content box, which a scrollbar coming or going changes; this sensor sees the outer box, which
+  // a new padding changes. Both measure only after layout.
   onResized(event: ResizedEvent) {
+    this.onViewportResized();
     if (event.oldHeight && event.oldWidth) {
       this.resized$.next();
     }
@@ -487,6 +509,11 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
     const scrollEl = this.containerRef.nativeElement as HTMLElement;
     scrollEl.scrollTop = 0;
     scrollEl.scrollLeft = 0;
+    this.measureViewport();
+    this.ngZone.runOutsideAngular(() => {
+      this.viewportObserver = new ResizeObserver(() => this.onViewportResized());
+      this.viewportObserver.observe(scrollEl);
+    });
     const scroll$ = new Observable<UIEvent>(observer => {
       const opts = { passive: true } as AddEventListenerOptions;
       const handler = (e: UIEvent) => observer.next(e);
@@ -497,10 +524,9 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
     );
     this.ngZone.runOutsideAngular(() => {
       this.nativeScrollSubscription = scroll$.subscribe(() => {
-        const top = scrollEl.scrollTop;
-        const left = scrollEl.scrollLeft;
+        this.measureViewport();
         this.ngZone.run(() => {
-          this.updateVisibleWindow(top, left);
+          this.updateVisibleWindow();
           this.cdr.markForCheck();
         });
       });
@@ -544,7 +570,7 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
         ? Math.ceil(scrollEl.clientHeight / this._cellHeight)
         : this.rowCount,
     });
-    this.updateVisibleWindow(initTop, initLeft);
+    this.updateVisibleWindow();
   }
 
   getCurrentColumn(scrollOffset) {
@@ -622,8 +648,8 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
 
     this.rebuildColPrefix();
 
-    const el = this.containerRef.nativeElement;
-    this.updateVisibleWindow(el.scrollTop, el.scrollLeft);
+    this.measureViewport();
+    this.updateVisibleWindow();
 
     this.onColumnWidthChange?.({
       columnWidths: this.columnWidths,
@@ -685,15 +711,21 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
       shouldRecalc = true;
     }
 
+    // The box's usable width depends on whether the rows overflow it.
+    if (changes.rowCount || changes.cellHeight || changes.cellWidth || changes.scrollbarWidth) {
+      shouldRecalc = true;
+    }
+
     if (changes.selectedCells && JSON.stringify(this._selectedCells || {}) !== JSON.stringify(this.selectedCells || {})) {
       this._selectedCells = [...(this.selectedCells || [])];
       this.pendingSelectedCells = [];
       shouldRecalc = true;
     }
 
+    // Before this grid draws, so no cell of it is waiting for its styles yet.
     if (shouldRecalc && this.containerRef?.nativeElement) {
-      const el = this.containerRef.nativeElement;
-      this.updateVisibleWindow(el.scrollTop, el.scrollLeft);
+      this.measureViewport();
+      this.updateVisibleWindow();
       this.cdr.markForCheck();
     }
   }

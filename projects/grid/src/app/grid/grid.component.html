@@ -6,7 +6,7 @@
     <div class="sticky-grid-container" [ngStyle]="stickyContainerStyle">
         <div [ngStyle]="customGridStyle">
             <div style="position: relative;" class="selectable" *ngFor="let cell of stickyCells; trackBy: cellTrackByFn"
-                [ngStyle]="getStickyCellStyle(cell, containerRef?.nativeElement?.scrollLeft || 0, containerRef?.nativeElement?.scrollTop || 0)"
+                [ngStyle]="getStickyCellStyle(cell)"
                 (click)="emitCellClick($event, cell)" (mousedown)="onMouseDown($event, cell)"
                 (mouseup)="onMouseUp($event, cell)" (mouseover)="onMouseOver($event, cell)"
                 (mouseleave)="onMouseLeave($event, cell)" [attr.ref]="cell.ref"

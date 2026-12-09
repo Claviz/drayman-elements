@@ -1,4 +1,4 @@
-import { Component, ElementRef, Input, AfterViewInit, OnDestroy, OnChanges } from '@angular/core';
+import { Component, ElementRef, Input, AfterViewInit, OnDestroy, OnChanges, ChangeDetectorRef, NgZone } from '@angular/core';
 
 @Component({
     selector: 'drayman-sparkline-internal',
@@ -21,14 +21,18 @@ export class SparklineComponent implements AfterViewInit, OnDestroy, OnChanges {
 
     private resizeObserver: ResizeObserver;
 
-    constructor(private elementRef: ElementRef) { }
+    constructor(private elementRef: ElementRef, private cdr: ChangeDetectorRef, private ngZone: NgZone) { }
 
+    // The cell is measured only when the observer reports its size, after layout: measuring while the grid adds cells
+    // would make the browser style them before their own styles are set, so they would fade in. The observer reports
+    // the first size before the first paint. The points are redrawn inside Angular's zone, so their tooltips still
+    // open on hover.
     ngAfterViewInit(): void {
-        this.resizeObserver = new ResizeObserver(() => {
+        this.resizeObserver = new ResizeObserver(() => this.ngZone.run(() => {
             this.recalculateViewBox();
-        });
+            this.cdr.detectChanges();
+        }));
         this.resizeObserver.observe(this.elementRef.nativeElement.parentElement.parentElement.parentElement);
-        this.recalculateViewBox();
     }
 
     ngOnDestroy(): void {
@@ -38,7 +42,7 @@ export class SparklineComponent implements AfterViewInit, OnDestroy, OnChanges {
     }
 
     ngOnChanges(): void {
-        this.recalculateViewBox();
+        this.calculateExtremePoints();
     }
 
     recalculateViewBox(): void {
