@@ -136,10 +136,11 @@ export interface DraymanTable {
     }>;
     /**
      * Event fired when user performs a sort on some column.
+     * `direction` is empty when the user clears the sort.
      */
     onSortChange?: ElementEvent<{
         field: string;
-        order: 'asc' | 'desc';
+        direction: 'asc' | 'desc' | '';
     }>;
     /**
      * Event fired when user changes a value of cell with the `text-field`, `number-field` or `selection`.

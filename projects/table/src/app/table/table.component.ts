@@ -87,7 +87,7 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
   }) => Promise<void>;
   @Input() onSortChange?: (data: {
     field: string;
-    order: 'asc' | 'desc';
+    direction: 'asc' | 'desc' | '';
   }) => Promise<void>;
   @Input() onCellValueChange?: (data: {
     row: DraymanTableRow;

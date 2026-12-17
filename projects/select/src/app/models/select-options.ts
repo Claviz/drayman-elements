@@ -28,7 +28,7 @@ export interface DraymanSelect extends FieldOptionsBase<any> {
      */
     selectAllOption?: boolean;
     /**
-     * Whether clearing of the select field should be disabled.
+     * Whether the select field shows a button that clears the selection.
      */
     allowSelectionClear?: boolean;
 }
