@@ -62,13 +62,20 @@ export interface DraymanTable {
      */
     columns: DraymanTableColumn[];
     /**
-     * Table row data.
+     * Table row data. Every event's `rowIndex` is the row's place here, whichever page, sort or search shows it.
      */
     data: DraymanTableRow[];
     /**
-     * Style for each row in data.
+     * Style for each row shown, by its place on the page: the first style for the page's first row, on any page, order or
+     * search (so stripes stay stripes).
      */
     rowStyle?: any[];
+    /**
+     * Which rows a click does something on, when only some do (a totals row doesn't), by each row's place in data. A row
+     * a click does something on shows a hand and a hover colour; without onCellClick or onCellDblClick no row does, and
+     * without clickableRows every row does when one of them is set.
+     */
+    clickableRows?: boolean[];
     /**
      * Used to rearrange rows by dragging the row with the mouse.
      * Row dragging will be disabled if `pagination`, `sort` or `search` is enabled.
@@ -107,6 +114,29 @@ export interface DraymanTable {
      * Defaults to `[5, 10, 25, 100]`.
      */
     pageSizeOptions?: number[];
+    /**
+     * Shows as many rows on a page as the table's height holds, and again whenever that height changes: the page size
+     * and the page that keeps the first shown row are shown at once, or, with `disableInternalProcessing`, go to
+     * `onPageChange` as when the user picks a size; a size the server answers with another isn't asked for again. The
+     * page size picker is hidden. When every row fits, the pager is hidden too. Needs `pagination` and a table with a
+     * height of its own, such as a screen component's place.
+     */
+    fitPageSize?: boolean;
+    /**
+     * Space in pixels left and right of every cell's content. Defaults to Material's. (Rows that miss the table's height
+     * by a little give up space above and below their content instead, up to 8px a row and down to 4px, so they fit
+     * without a scrollbar.)
+     */
+    cellPadding?: number;
+    /**
+     * Space in pixels before the first column's content and after the last one's, such as a card's padding, so the
+     * table's words line up with the text above it while its rows run edge to edge.
+     */
+    edgePadding?: number;
+    /**
+     * The background of pinned columns (`pinned` on a column), which other columns scroll under. Defaults to the row's.
+     */
+    pinnedBackground?: string;
     /**
      * Initial value for search bar.
      */
@@ -274,6 +304,11 @@ export interface DraymanTableCellBase<T> extends GridCellBase {
 }
 export interface DraymanTableTextCell extends DraymanTableCellBase<string> {
     type: 'text';
+    /**
+     * Shows at most this many lines of the text, the rest cut with an ellipsis, so a long value keeps its row as short as
+     * the others.
+     */
+    lines?: number;
 }
 export interface DraymanTableSelectCell extends DraymanTableCellBase<string> {
     type: 'select';
@@ -509,5 +544,6 @@ export interface GridButtonCell extends GridCellBase {
 }
 export interface GridTextCell extends GridCellBase {
     type: 'text';
+    lines?: number;
 }
 export type GridCellType = GridTextCell | GridTextFieldCell | GridButtonCell | GridNumberFieldCell | GridSelectCell | GridFileUploaderCell | GridCheckboxCell | GridDatepickerCell | GridTimepickerCell | GridProgressCell;

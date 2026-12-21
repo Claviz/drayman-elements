@@ -1,4 +1,4 @@
-<div [ngClass]="pagination ? 'table-wrapper' : 'table-wrapper-no-pagination'" class="table-wrapper" fxLayout="column">
+<div [ngClass]="pagination && !allFit ? 'table-wrapper' : 'table-wrapper-no-pagination'" class="table-wrapper" fxLayout="column">
   <div *ngIf="!disableToolbar" [attr.aria-label]="title ? title + ' table' : 'Table'" fxLayout="column"
     [ngClass]="{'table-header-selection-active': selection.selected.length}">
     <div aria-label="Table header" fxLayout="row" fxLayoutAlign="center center" class="table-header" fxLayoutGap="10px">
@@ -93,14 +93,13 @@
       </ng-container>
 
       <ng-container matColumnDef="__select__" [sticky]="true">
-        <th mat-header-cell *matHeaderCellDef
-          style="width: 50px; border-right: 1px solid #0000001f; padding-right: 10px;">
+        <th mat-header-cell *matHeaderCellDef class="select-cell">
           <mat-checkbox (input)="$event.stopPropagation()" (click)="$event.stopPropagation()"
             (change)="$event ? masterToggle() : null" [checked]="selection.hasValue() && isAllSelected()"
             [indeterminate]="selection.hasValue() && !isAllSelected()" style="padding-right: 10px;">
           </mat-checkbox>
         </th>
-        <td mat-cell *matCellDef="let obj" style="width: 50px; border-right: 1px solid #0000001f; padding-right: 10px;">
+        <td mat-cell *matCellDef="let obj" class="select-cell">
           <mat-checkbox (input)="$event.stopPropagation()" (click)="$event.stopPropagation()"
             (change)="$event ? selection.toggle(obj) : null" [checked]="selection.isSelected(obj)">
           </mat-checkbox>
@@ -110,13 +109,17 @@
       <ng-container *ngFor="let column of columns; let columnIndex = index" [matColumnDef]="column.field"
         [sticky]="column.pinned === 'left'" [stickyEnd]="column.pinned === 'right'">
         <th mat-header-cell mat-sort-header *matHeaderCellDef [ngStyle]="column.style"
-          [style.padding-left.px]="(columnIndex === 0 && select) ? 20 : 5">
+          [class.head-center]="(column.style?.textAlign || column.style?.['text-align']) === 'center'"
+          [class.head-end]="(column.style?.textAlign || column.style?.['text-align']) === 'right'"
+          [style.padding-left.px]="padLeft(columnIndex)" [style.padding-right.px]="padRight(columnIndex)"
+          [style.background]="column.pinned ? pinnedBackground : null">
           {{column.label}}
         </th>
         <td [attr.aria-label]="'Row ' + rowIndex + ' column ' + columnIndex" mat-cell
           *matCellDef="let obj; let rowIndex = index" [ngStyle]="grid[rowIndex][columnIndex]?.style"
-          (click)="onTableCellClick(rowIndex, column.field)"
-          [style.padding-left.px]="(columnIndex === 0 && select) ? 20 : 5">
+          (click)="onTableCellClick($event, rowIndex, column.field)"
+          [style.padding-left.px]="padLeft(columnIndex)" [style.padding-right.px]="padRight(columnIndex)"
+          [style.background]="column.pinned ? pinnedCellBackground(rowIndex, columnIndex) : null">
           <ng-container [ngSwitch]="grid[rowIndex][columnIndex]?.type">
             <ng-container *ngSwitchCase="'button'">
               <drayman-button-internal [label]="grid[rowIndex][columnIndex].options.label"
@@ -225,14 +228,16 @@
               </div>
             </ng-container>
             <ng-container *ngSwitchDefault>
-              {{grid[rowIndex][columnIndex].value}}
+              <span *ngIf="grid[rowIndex][columnIndex].lines; else wholeText" class="clamped-text"
+                [ngStyle]="{ '-webkit-line-clamp': grid[rowIndex][columnIndex].lines }">{{grid[rowIndex][columnIndex].value}}</span>
+              <ng-template #wholeText>{{grid[rowIndex][columnIndex].value}}</ng-template>
             </ng-container>
           </ng-container>
         </td>
       </ng-container>
       <tr [fxHide]="disableHeader" mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></tr>
       <tr mat-row *matRowDef="let row; columns: displayedColumns; let rowIndex = index" cdkDrag lockAxis="y"
-        [cdkDragData]="row" [ngStyle]="rowStyle ? rowStyle[rowIndex] : null" [cdkDragData]="row"
+        [cdkDragData]="row" [ngStyle]="rowStyle ? rowStyle[rowIndex] : null" [class.clickable]="rowClickable(rowIndex)"
         [cdkDragDisabled]="dragDisabled" (cdkDragReleased)="dragDisabled = true">
         <div class="cdk-drag-placeholder"></div>
       </tr>
@@ -244,7 +249,8 @@
     </table>
   </div>
 </div>
-<div aria-label="Table footer" [hidden]="!pagination">
-  <mat-paginator aria-label="Table paginator" [showFirstLastButtons]="true" (page)="pageChange.next()">
+<div aria-label="Table footer" [hidden]="!pagination || allFit">
+  <!-- A page size that fits the table's height leaves nothing to pick: a size picked would be fitted again at once. -->
+  <mat-paginator aria-label="Table paginator" [showFirstLastButtons]="true" [hidePageSize]="fitPageSize" (page)="pageChange.next()">
   </mat-paginator>
 </div>

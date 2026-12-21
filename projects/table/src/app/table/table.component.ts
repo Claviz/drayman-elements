@@ -9,6 +9,7 @@ import {
   OnChanges,
   OnDestroy,
   OnInit,
+  SecurityContext,
   SimpleChanges,
   ViewChild,
 } from '@angular/core';
@@ -50,6 +51,45 @@ import {
 } from '../models/table-options';
 import { DomSanitizer } from '@angular/platform-browser';
 
+// The pager's place under the table, as .table-wrapper leaves it.
+const PAGER_HEIGHT = 60;
+
+// The most a row gives up of its height to fit the table's (squeeze).
+const MAX_SQUEEZE = 8;
+
+// What a search looks for in a cell: its text, or for a list or an object its JSON.
+function searchText(value: any): string {
+  const text = value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
+  return text.trim().toLowerCase();
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+// A number, or text that is only a number ("1200", "-3.5"); null for anything else.
+function asNumber(value: any): number | null {
+  if (typeof value === 'number') {
+    return isFinite(value) ? value : null;
+  }
+  if (typeof value === 'string' && /^\s*[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?\s*$/i.test(value)) {
+    return Number(value);
+  }
+  return null;
+}
+
+// The order of two cells' values in a sort: numbers (also written as text) by size, other text in natural order ("Row 2"
+// before "Row 10"), and a missing or empty value last in either direction.
+function compareCells(a: any, b: any, direction: 1 | -1): number {
+  const empty = (value: any) => value === null || value === undefined || value === '';
+  if (empty(a) || empty(b)) {
+    return empty(a) === empty(b) ? 0 : empty(a) ? 1 : -1;
+  }
+  const [x, y] = [asNumber(a), asNumber(b)];
+  if (x !== null && y !== null) {
+    return (x - y) * direction;
+  }
+  return collator.compare(String(a), String(b)) * direction;
+}
+
 @Component({
   selector: 'drayman-table-internal',
   templateUrl: './table.component.html',
@@ -61,6 +101,7 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
   @Input() columns: DraymanTableColumn[];
   @Input() data: DraymanTableRow[];
   @Input() rowStyle?: any[];
+  @Input() clickableRows?: boolean[];
   @Input() rowDrag?: boolean;
   @Input() search?: boolean;
   @Input() searchBarPosition?: 'left' | 'right' = 'left';
@@ -70,6 +111,10 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
   @Input() pageIndex?: number;
   @Input() itemCount?: number;
   @Input() pageSizeOptions?: number[];
+  @Input() fitPageSize?: boolean;
+  @Input() cellPadding?: number;
+  @Input() edgePadding?: number;
+  @Input() pinnedBackground?: string;
   @Input() initialSearchValue?: string;
   @Input() onCellButtonClick?: (data: {
     row: DraymanTableRow;
@@ -165,25 +210,306 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
   sortChange = new Subject();
 
   selection = new SelectionModel<DraymanTableRow>(true, []);
+  // Whether every row of the page is selected: rows selected on other pages stay selected, but are not this page's.
   isAllSelected() {
-    const numSelected = this.selection.selected.length;
-    const numRows = this.visibleData.length;
-    return numSelected === numRows;
+    return this.visibleData.length > 0 && this.visibleData.every(row => this.selection.isSelected(row));
   }
   masterToggle() {
     this.isAllSelected() ?
-      this.selection.clear() :
-      this.visibleData.forEach(row => this.selection.select(row));
+      this.selection.deselect(...this.visibleData) :
+      this.selection.select(...this.visibleData);
   }
   constructor(private elementRef: ElementRef, private ngZone: NgZone, private sanitizer: DomSanitizer) { }
 
   ngOnDestroy() {
+    this.fitObserver?.disconnect();
+    clearTimeout(this.fitTimer);
+    clearTimeout(this.cellClickTimer);
+    cancelAnimationFrame(this.squeezeFrame);
   }
 
   ngAfterViewInit() {
     this.ngZone.onMicrotaskEmpty
       .pipe(take(3))
       .subscribe(() => this.table.updateStickyColumnStyles())
+    const body = this.elementRef.nativeElement.querySelector('.table-body');
+    this.fitObserver = new ResizeObserver(() => { this.scheduleFit(); this.scheduleSqueeze(); });
+    this.fitObserver.observe(body);
+    // The rows' own size too: rows that come, go or change their height are fitted again (squeeze).
+    this.fitObserver.observe(body.querySelector('table'));
+  }
+
+  // Rows that miss the table's height by a little (a card's author can't know the row heights, and guessed a few pixels short)
+  // give up some of the space above and below their content, each as little as it can, at most MAX_SQUEEZE and none under
+  // 4px, instead of scrolling for a sliver of padding. Rows that need more than that scroll as they did, and so does a row
+  // whose rowStyle sets its height. Not for a table that pages to fit: its pages are sized to the room.
+  private squeezeFrame = 0;
+  // The rows squeeze() made shorter: each gets its own height back (none, or its rowStyle's) before the rows are measured again.
+  private squeezedRows: HTMLElement[] = [];
+  private scheduleSqueeze() {
+    cancelAnimationFrame(this.squeezeFrame);
+    this.ngZone.runOutsideAngular(() => this.squeezeFrame = requestAnimationFrame(() => this.squeeze()));
+  }
+
+  private squeeze() {
+    const body: HTMLElement = this.elementRef.nativeElement.querySelector('.table-body');
+    if (!body) {
+      return;
+    }
+    const rows = Array.from(body.querySelectorAll<HTMLElement>('tr.mat-header-row, tr.mat-row'));
+    body.classList.remove('rows-squeezed');
+    const dataRows = rows.filter(row => row.classList.contains('mat-row'));
+    this.squeezedRows.forEach(row => {
+      row.style.removeProperty('height');
+      this.applyStyle(row, this.rowStyle?.[dataRows.indexOf(row)]);
+    });
+    this.squeezedRows = [];
+    const over = body.scrollHeight - body.clientHeight;
+    // Too far over for MAX_SQUEEZE a row to help: the rows scroll, and aren't measured.
+    if (over <= 0 || !body.clientHeight || (this.fitPageSize && this.pagination) || over > rows.length * MAX_SQUEEZE) {
+      return;
+    }
+    // Each row's height now, and its least: its tallest cell's content with 4px above and below, or its height now when
+    // its rowStyle sets one.
+    const range = document.createRange();
+    const sizes = rows.filter(row => row.offsetHeight > 0).map(row => {
+      if (row.style.height) {
+        return { row, height: row.offsetHeight, least: row.offsetHeight };
+      }
+      const content = Math.max(0, ...Array.from(row.children).map(cell => {
+        range.selectNodeContents(cell);
+        return range.getBoundingClientRect().height;
+      }));
+      return { row, height: row.offsetHeight, least: Math.max(row.offsetHeight - MAX_SQUEEZE, Math.ceil(content) + 8) };
+    });
+    const saved = (cut: number) => sizes.reduce((sum, size) => sum + Math.min(cut, Math.max(0, size.height - size.least)), 0);
+    if (!sizes.length || saved(Infinity) < over) {
+      return;
+    }
+    // The least cut every row takes (or as much as it has) that saves enough.
+    let low = 0, high = MAX_SQUEEZE;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (saved(middle) >= over) high = middle; else low = middle + 1;
+    }
+    body.classList.add('rows-squeezed');
+    this.squeezedRows = sizes.map(size => size.row);
+    const apply = (cut: number) => sizes.forEach(size => size.row.style.height = `${Math.max(size.least, size.height - cut)}px`);
+    apply(low);
+    // Heights in fractions of a pixel round: a pixel more each until they fit.
+    for (let more = 1; more <= 4 && body.scrollHeight > body.clientHeight; more++) {
+      apply(low + more);
+    }
+  }
+
+  // fitPageSize: as many rows as the table body holds under its header, by the tallest row shown, so no page scrolls. The same height and
+  // rows give the same size, so a page that changes no height is never fitted again. Under one height and row count, a page size whose
+  // rows were shown not to fit is never asked for again, so a page with one tall row can't flip the size back and forth. Rows the table
+  // pages itself lift that cap once the rows that fit got shorter, or the first row that didn't fit is gone or changed so that,
+  // measured off screen, it now fits after them: a live change that keeps the heights keeps the cap.
+  private fitObserver: ResizeObserver;
+  private fitTimer: any;
+  private fitted: string = null;
+  private fitBase: string = null;
+  private fitCeiling = Infinity;
+  // The page size fit last asked the server for, and the size the server showed then. That size isn't asked for again while
+  // the server still shows the size it showed then: it answered with its own (a limit), and asking again would bring the
+  // same answer. Once the server shows another size (it took the one asked for, or answers came in another order), the ask
+  // is over, and fit asks again whenever the rows don't fit, as after the server went back to its own size.
+  private fitAsked: { size: number; from: number } = null;
+  // Why the cap was set: the first row that didn't fit and its place among the rows, and where the rows that fit started and how
+  // tall they were together.
+  private fitCause: { row: string; at: number; first: number; fitting: number; height: number } = null;
+  allFit = false;
+
+  private scheduleFit() {
+    clearTimeout(this.fitTimer);
+    if (this.fitPageSize && this.pagination) {
+      // In Angular's zone: the ResizeObserver that calls this isn't patched, and a page drawn outside it isn't shown.
+      this.fitTimer = setTimeout(() => this.ngZone.run(() => this.fit()), 50);
+    } else {
+      // Not fitting (any more): the pager shows again, and fitting turned back on starts afresh.
+      this.allFit = false;
+      this.fitted = this.fitBase = null;
+      this.fitCeiling = Infinity;
+      this.fitCause = null;
+      this.fitAsked = null;
+    }
+  }
+
+  private fit() {
+    const body: HTMLElement = this.elementRef.nativeElement.querySelector('.table-body');
+    const rows = Array.from(body?.querySelectorAll<HTMLElement>('tr.mat-row') || []).map(x => x.offsetHeight);
+    if (!body || !rows.some(x => x > 0)) {
+      return;
+    }
+    const header = body.querySelector<HTMLElement>('tr.mat-header-row');
+    // The space without the pager: when every row fits there, the pager hides, so a short list never pages.
+    const space = body.clientHeight - (this.disableHeader ? 0 : header?.offsetHeight || 0) + (this.allFit ? 0 : PAGER_HEIGHT);
+    const rowHeight = Math.max(...rows);
+    const total = this.paginator.length || 0;
+    // Every row's height once all are shown; until then the tallest shown stands for the rest, so a list that fits by that
+    // also fits when shown whole, and nothing switches back and forth.
+    const shown = rows.reduce((sum, height) => sum + height, 0);
+    const needed = rows.length >= total ? shown : shown + (total - rows.length) * rowHeight;
+    const key = `${space}:${rowHeight}:${total}:${needed}`;
+    if (key === this.fitted) {
+      return;
+    }
+    this.fitted = key;
+    const base = `${space}:${total}`;
+    if (base !== this.fitBase || !this.fitCauseStands(rows, space, total)) {
+      this.fitBase = base;
+      this.fitCeiling = Infinity;
+      this.fitCause = null;
+    }
+    // The whole list on one page, unless a page of that many rows was shown not to fit: the hidden rows were only
+    // guessed as tall as the tallest shown.
+    // A server that sends no itemCount leaves the length unknown (0): its rows never count as all.
+    this.allFit = total > 0 && needed <= space && total < this.fitCeiling;
+    let pageSize: number;
+    if (this.allFit) {
+      pageSize = Math.max(1, total);
+    } else {
+      const room = space - PAGER_HEIGHT;
+      let used = 0, fitting = 0;
+      for (const height of rows) {
+        if (used + height > room) {
+          break;
+        }
+        used += height;
+        fitting++;
+      }
+      if (fitting < rows.length) {
+        // The rows shown don't fit: as many of them as do, and never more than that again under this height, while the rows
+        // that didn't fit stay as they are.
+        if (fitting + 1 < this.fitCeiling) {
+          this.fitCeiling = fitting + 1;
+          this.fitCause = {
+            row: JSON.stringify(this.visibleData[fitting]),
+            at: this.firstShown() + fitting,
+            first: this.firstShown(),
+            fitting,
+            height: used,
+          };
+        }
+        pageSize = fitting;
+      } else {
+        // They fit: as many more as the room left holds, each as tall as the tallest shown.
+        pageSize = rows.length + Math.floor((room - used) / rowHeight);
+      }
+      pageSize = Math.max(1, Math.min(pageSize, this.fitCeiling - 1));
+    }
+    const current = this.paginator.pageSize || pageSize;
+    if (pageSize === current || (this.disableInternalProcessing && pageSize === this.fitAsked?.size && this.pageSize === this.fitAsked.from)) {
+      return;
+    }
+    const pageIndex = this.allFit ? 0 : Math.floor(((this.paginator.pageIndex || 0) * current) / pageSize);
+    this.paginator.pageSize = pageSize;
+    this.paginator.pageIndex = pageIndex;
+    if (this.disableInternalProcessing) {
+      this.fitAsked = { size: pageSize, from: this.pageSize };
+      // Without the loading cover: the user didn't ask for this page, and keeps working on the one shown.
+      this.onPageChange?.({ pageIndex, pageSize });
+    } else {
+      this.renderVisibleData();
+      // The new page is measured once drawn, as a new page from the server is.
+      this.scheduleFit();
+    }
+  }
+
+  // Whether what set the cap still holds for rows the table pages itself: the rows that fit, shown again from the same place, are
+  // no shorter, and the first row that didn't fit still doesn't after them. From the server every page is new rows, so there the
+  // cap stays, or the size would flip back and forth again.
+  private fitCauseStands(heights: number[], space: number, total: number) {
+    const cause = this.fitCause;
+    if (!cause || this.disableInternalProcessing) {
+      return true;
+    }
+    const samePlace = this.firstShown() === cause.first && heights.length >= cause.fitting;
+    const used = samePlace ? heights.slice(0, cause.fitting).reduce((sum, height) => sum + height, 0) : cause.height;
+    if (used < cause.height) {
+      return false;
+    }
+    const row = this.processedRows()?.[cause.at];
+    const json = JSON.stringify(row);
+    if (json === cause.row) {
+      return true;
+    }
+    // The row changed: it lifts the cap only if, measured where it doesn't show, it now fits after the rows that do.
+    const height = row ? this.measureRow(row, cause.fitting) : null;
+    const limit = cause.at + 1 >= total ? space : space - PAGER_HEIGHT;
+    if (height != null && used + height <= limit) {
+      return false;
+    }
+    cause.row = json;
+    return true;
+  }
+
+  // The height a row would have on the page at rowIndex, measured in a hidden copy of the table that holds the page's rows too, so
+  // its columns size as they would with the row shown: the cells' padding and style and the row's rowStyle. Only text cells are
+  // measured; null for a row with another kind of cell.
+  private measureRow(row: DraymanTableRow, rowIndex: number): number | null {
+    const live: HTMLElement = this.elementRef.nativeElement.querySelector('.table-body tr.mat-row');
+    const table = live?.closest('table');
+    const columns = this.columns || [];
+    const offset = (live?.children.length || 0) - columns.length;
+    if (!table || offset < 0) {
+      return null;
+    }
+    const tr = live.cloneNode(true) as HTMLElement;
+    tr.removeAttribute('style');
+    this.applyStyle(tr, this.rowStyle?.[rowIndex]);
+    for (let columnIndex = 0; columnIndex < columns.length; columnIndex++) {
+      const cell: any = { ...columns[columnIndex], ...row[columns[columnIndex].field] };
+      if (cell.type && cell.type !== 'text') {
+        return null;
+      }
+      const td = tr.children[offset + columnIndex] as HTMLElement;
+      td.removeAttribute('style');
+      td.style.paddingLeft = `${this.padLeft(columnIndex)}px`;
+      const right = this.padRight(columnIndex);
+      if (right != null) {
+        td.style.paddingRight = `${right}px`;
+      }
+      this.applyStyle(td, cell.style);
+      const text = document.createTextNode(cell.value == null ? '' : String(cell.value));
+      td.textContent = '';
+      if (cell.lines) {
+        const clamped = document.createElement('span');
+        Array.from(td.attributes).filter(x => x.name.startsWith('_ngcontent')).forEach(x => clamped.setAttribute(x.name, ''));
+        clamped.className = 'clamped-text';
+        clamped.style.setProperty('-webkit-line-clamp', String(cell.lines));
+        clamped.appendChild(text);
+        td.appendChild(clamped);
+      } else {
+        td.appendChild(text);
+      }
+    }
+    const probe = table.cloneNode(true) as HTMLElement;
+    Object.assign(probe.style, { position: 'absolute', left: '0', top: '0', visibility: 'hidden', pointerEvents: 'none', width: `${table.offsetWidth}px` });
+    probe.querySelector('tr.mat-row').parentElement.appendChild(tr);
+    table.parentElement.appendChild(probe);
+    const height = tr.offsetHeight;
+    probe.remove();
+    return height;
+  }
+
+  // A style object set as ngStyle sets it: a unit after a dot ('height.px': 64) and dashed or camel-case names.
+  private applyStyle(element: HTMLElement, style: { [key: string]: any }) {
+    for (const [key, value] of Object.entries(style || {})) {
+      const [name, unit] = key.split('.');
+      const set = value != null && unit ? `${value}${unit}` : value;
+      if (name.includes('-')) {
+        element.style.setProperty(name, set == null ? '' : String(set));
+      } else {
+        element.style[name] = set ?? '';
+      }
+    }
+  }
+
+  private firstShown() {
+    return (this.paginator.pageIndex || 0) * (this.paginator.pageSize || 0);
   }
 
   loadingPipe() {
@@ -192,13 +518,19 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
         tap(() => this.loading = true),
         debounceTime(500),
         tap(({ actionName, parameters }) => {
+          // Rows the table pages, sorts and searches itself show the new page, order or search at once; the handler, if
+          // any, hears of it too. From the server, the handler brings the rows.
+          if (!this.disableInternalProcessing) {
+            this.renderVisibleData();
+            // Another page, order or search: its rows are measured once drawn.
+            this.scheduleFit();
+          }
           if (this[actionName]) {
             this[actionName](parameters).then((x) => {
               this.loading = false
             });
           } else {
             this.loading = false;
-            this.renderVisibleData();
           }
         })
       );
@@ -227,6 +559,12 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
       this.loadingPipe()
     ).subscribe();
     this.searchControl.valueChanges.pipe(
+      // A new search starts from its first page: the page that was open may not exist among the rows it finds.
+      tap(() => {
+        if (!this.disableInternalProcessing) {
+          this.paginator.pageIndex = 0;
+        }
+      }),
       map(() => ({
         actionName: 'onSearchChange',
         parameters: {
@@ -236,6 +574,27 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
       this.loadingPipe(),
     ).subscribe();
     this.selection.changed.subscribe(() => this.renderGrid());
+  }
+
+  // A cell's space left and right: cellPadding, with edgePadding at the table's two edges (after the selection
+  // column, if any, which keeps its 20px).
+  padLeft(columnIndex: number): number {
+    if (columnIndex === 0 && this.select) return 20;
+    if (columnIndex === 0 && this.edgePadding != null) return this.edgePadding;
+    return this.cellPadding ?? 5;
+  }
+
+  padRight(columnIndex: number): number | null {
+    if (columnIndex === (this.columns?.length || 0) - 1 && this.edgePadding != null) return this.edgePadding;
+    return this.cellPadding ?? null;
+  }
+
+  // A pinned cell covers what scrolls under it, so it needs a colour: its own, else its row's, else pinnedBackground.
+  pinnedCellBackground(rowIndex: number, columnIndex: number): string {
+    const own = this.grid[rowIndex]?.[columnIndex]?.style;
+    const row = this.rowStyle?.[rowIndex];
+    const colour = (style: any) => style?.background || style?.backgroundColor || style?.['background-color'];
+    return colour(own) || colour(row) || this.pinnedBackground;
   }
 
   trackByFn(index, item) {
@@ -254,6 +613,11 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
     ];
     this.paginator.pageSizeOptions = this.pageSizeOptions || [5, 10, 25, 100];
     this.selection.clear();
+    if (this.disableInternalProcessing && this.fitAsked && this.pageSize !== this.fitAsked.from) {
+      this.fitAsked = null;
+    }
+    this.fitted = null;
+    this.scheduleFit();
   }
 
   onTableRowDragEnd(event: CdkDragDrop<DraymanTableRow[]>) {
@@ -265,20 +629,47 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
         previousIndex: event.previousIndex,
       });
     }
+    // The rows move on the page only: data stays as given, so a moved row's events still name its place there.
     const prevIndex = this.visibleData.findIndex((d) => d === data);
+    this.visibleData = [...this.visibleData];
     moveItemInArray(this.visibleData, prevIndex, event.currentIndex);
+    moveItemInArray(this.dataIndexes, prevIndex, event.currentIndex);
+    this.renderGrid();
     this.table.renderRows();
   }
 
-  onTableCellClick(rowIndex, field: string) {
+  // A row shows a hand and a hover colour only when a click on it does something.
+  rowClickable(rowIndex: number): boolean {
+    return !!(this.onCellClick || this.onCellDblClick) && (this.clickableRows ? !!this.clickableRows[this.rowDataIndex(rowIndex)] : true);
+  }
+
+  // The place in data of the row shown at rowIndex: clickableRows goes by it, so a totals row stays unclickable on any page,
+  // order or search the table makes itself. From the server, data is the page.
+  private dataIndexes: number[] = [];
+  rowDataIndex(rowIndex: number): number {
+    return this.dataIndexes[rowIndex] ?? rowIndex;
+  }
+
+  onTableCellClick(event: MouseEvent, rowIndex, field: string) {
+    // The row and its place as they are at the click, also when an answer to a click waits for a second one.
+    const dataIndex = this.rowDataIndex(rowIndex);
+    const row = this.visibleData[rowIndex];
+    // Without a double-click handler a click needn't wait to see whether a second one follows, and a double-click's
+    // second click is not a click of its own.
+    if (!this.onCellDblClick) {
+      if (event.detail < 2) {
+        this.onCellClick?.({ field, rowIndex: dataIndex, row });
+      }
+      return;
+    }
     this.cellClickCount++;
     if (this.cellClickCount === 1) {
       this.cellClickTimer = setTimeout(() => {
         this.cellClickCount = 0;
         this.onCellClick?.({
           field,
-          rowIndex,
-          row: this.visibleData[rowIndex],
+          rowIndex: dataIndex,
+          row,
         });
       }, 400);
     } else if (this.cellClickCount === 2) {
@@ -286,51 +677,51 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
       this.cellClickCount = 0;
       this.onCellDblClick?.({
         field,
-        rowIndex,
-        row: this.visibleData[rowIndex],
+        rowIndex: dataIndex,
+        row,
       });
     }
+  }
+
+  // The rows the table pages itself, searched and sorted, before paging. The rows given stay in their order, so a sort
+  // that is cleared shows them as given again.
+  private processedRows() {
+    let rows = this.data;
+    if (this.search) {
+      const searchValue = (this.searchControl.value || '').trim().toLowerCase();
+      rows = rows?.filter(x => Object.keys(x).some(key => searchText(x[key]?.value).includes(searchValue)));
+    }
+    if (this.matSort.active && this.matSort.direction) {
+      const field = this.matSort.active;
+      const direction = this.matSort.direction === 'asc' ? 1 : -1;
+      rows = rows && [...rows].sort((a, b) => compareCells(a[field]?.value, b[field]?.value, direction));
+    }
+    return rows;
   }
 
   renderVisibleData() {
     let newVisibleData = this.data;
     if (!this.disableInternalProcessing) {
-      if (this.search) {
-        const searchValue = (this.searchControl.value || '').trim().toLowerCase();
-        newVisibleData = this.data?.filter(x => {
-          for (const key of Object.keys(x)) {
-            if (JSON.stringify(x[key].value).trim().toLowerCase().includes(searchValue)) {
-              return true;
-            }
-          }
-          return false;
-        });
-      }
-      if (this.matSort.active && this.matSort.direction) {
-        newVisibleData = newVisibleData.sort((a, b) => {
-          if (a[this.matSort.active].value < b[this.matSort.active].value) {
-            return this.matSort.direction === 'asc' ? -1 : 1;
-          }
-          if (a[this.matSort.active].value > b[this.matSort.active].value) {
-            return this.matSort.direction === 'asc' ? 1 : -1;
-          }
-          return 0;
-        });
-      }
+      newVisibleData = this.processedRows();
       if (this.pagination) {
         this.paginator.length = newVisibleData.length;
-        const pageIndex = this.paginator.pageIndex || 0;
         const pageSize = this.paginator.pageSize || 5;
+        // Never past the last page, as when fewer rows come than the open page needs: its rows would be none.
+        const pageIndex = Math.min(this.paginator.pageIndex || 0, Math.max(0, Math.ceil(newVisibleData.length / pageSize) - 1));
+        this.paginator.pageIndex = pageIndex;
         newVisibleData = newVisibleData.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize);
       }
     } else {
       if (this.pagination) {
         this.paginator.length = this.itemCount;
-        this.paginator.pageSize = this.pageSize;
+        // A server that takes the size fit asked for without sending pageSize back shows that size.
+        this.paginator.pageSize = this.pageSize ?? (this.fitPageSize ? this.fitAsked?.size : undefined);
         this.paginator.pageIndex = this.pageIndex;
       }
     }
     this.visibleData = newVisibleData;
+    const places = new Map((this.data || []).map((row, index) => [row, index] as [DraymanTableRow, number]));
+    this.dataIndexes = (newVisibleData || []).map((row, index) => places.get(row) ?? index);
     this.renderGrid();
   }
 
@@ -346,6 +737,7 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
   }
 
   grid: GridCellType[][] = [];
+
   currentToolbarButtons: {
     options: DraymanButton;
   }[] = [];
@@ -357,6 +749,9 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
     const newGrid: GridCellType[][] = [];
     for (let rowIndex = 0; rowIndex < this.visibleData.length; rowIndex++) {
       const row: GridCellType[] = [];
+      // Events name the row by its place in data, not on the page.
+      const dataIndex = this.rowDataIndex(rowIndex);
+      const shownRow = this.visibleData[rowIndex];
       for (let columnIndex = 0; columnIndex < this.columns?.length; columnIndex++) {
         const field = this.columns[columnIndex].field;
         const cell = { ...this.columns[columnIndex], ...this.visibleData[rowIndex][field] };
@@ -376,9 +771,9 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
                 view: buttonCell.view,
                 onClick: this.onCellButtonClick ? async () => {
                   return this.onCellButtonClick({
-                    row: this.visibleData[rowIndex],
+                    row: shownRow,
                     field,
-                    rowIndex,
+                    rowIndex: dataIndex,
                   });
                 } : null,
               } as DraymanButton,
@@ -400,17 +795,17 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
                 type: textFieldCell.inputType,
                 onFocus: this.onCellFocus ? async () => {
                   return this.onCellFocus({
-                    row: this.visibleData[rowIndex],
+                    row: shownRow,
                     field,
-                    rowIndex,
+                    rowIndex: dataIndex,
                   });
                 } : null,
                 onValueChange: this.onCellValueChange ? async ({ value }) => {
                   return this.onCellValueChange({
-                    row: this.visibleData[rowIndex],
+                    row: shownRow,
                     field,
                     value,
-                    rowIndex,
+                    rowIndex: dataIndex,
                   });
                 } : null,
               },
@@ -430,17 +825,17 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
                 suggestionsPanelWidth: numberFieldCell.suggestionsPanelWidth,
                 onFocus: this.onCellFocus ? async () => {
                   return this.onCellFocus({
-                    row: this.visibleData[rowIndex],
+                    row: shownRow,
                     field,
-                    rowIndex,
+                    rowIndex: dataIndex,
                   });
                 } : null,
                 onValueChange: this.onCellValueChange ? async ({ value }) => {
                   return this.onCellValueChange({
-                    row: this.visibleData[rowIndex],
+                    row: shownRow,
                     field,
                     value,
-                    rowIndex,
+                    rowIndex: dataIndex,
                   });
                 } : null,
               },
@@ -459,18 +854,18 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
                 multiple: selectCell.multiple,
                 onValueChange: this.onCellValueChange ? async ({ value }) => {
                   return this.onCellValueChange({
-                    row: this.visibleData[rowIndex],
+                    row: shownRow,
                     field,
                     value,
-                    rowIndex,
+                    rowIndex: dataIndex,
                   });
                 } : null,
                 onSearchChange: this.onSelectSearchChange ? async ({ value }) => {
                   return this.onSelectSearchChange({
-                    row: this.visibleData[rowIndex],
+                    row: shownRow,
                     field,
                     value,
-                    rowIndex,
+                    rowIndex: dataIndex,
                   });
                 } : null,
               },
@@ -485,17 +880,17 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
                 initialFiles: fileUploaderCell.initialFiles,
                 onUpload: this.onFileUpload ? async (data, files) => {
                   return this.onFileUpload({
-                    row: this.visibleData[rowIndex],
+                    row: shownRow,
                     field,
-                    rowIndex,
+                    rowIndex: dataIndex,
                   }, files);
                 } : null,
                 onRemoveUploaded: this.onRemoveUploadedFile ? async ({ fileId }) => {
                   return this.onRemoveUploadedFile({
-                    row: this.visibleData[rowIndex],
+                    row: shownRow,
                     field,
                     fileId: fileId,
-                    rowIndex,
+                    rowIndex: dataIndex,
                   });
                 } : null,
               },
@@ -510,10 +905,10 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
                 disabled: checkboxFieldCell.disabled,
                 onValueChange: this.onCellValueChange ? async ({ value }) => {
                   return this.onCellValueChange({
-                    row: this.visibleData[rowIndex],
+                    row: shownRow,
                     field,
                     value,
-                    rowIndex,
+                    rowIndex: dataIndex,
                   });
                 } : null,
               },
@@ -532,10 +927,10 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
                 showTodayButton: datepickerFieldCell.showTodayButton,
                 onValueChange: this.onCellValueChange ? async ({ value }) => {
                   return this.onCellValueChange({
-                    row: this.visibleData[rowIndex],
+                    row: shownRow,
                     field,
                     value,
-                    rowIndex,
+                    rowIndex: dataIndex,
                   });
                 } : null,
               },
@@ -563,10 +958,10 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
                 showNowButton: timepickerFieldCell.showNowButton,
                 onValueChange: this.onCellValueChange ? async ({ value }) => {
                   return this.onCellValueChange({
-                    row: this.visibleData[rowIndex],
+                    row: shownRow,
                     field,
                     value,
-                    rowIndex,
+                    rowIndex: dataIndex,
                   });
                 } : null,
               },
@@ -577,6 +972,7 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
               type: 'text',
               style: cell.style,
               value: textCell.value,
+              lines: textCell.lines,
             } as GridTextCell);
           }
         } else {
@@ -608,7 +1004,7 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
                 return this.onToolbarButtonClick({
                   selectedRows: this.selection.selected.map(x => ({
                     row: x,
-                    rowIndex: this.visibleData.indexOf(x),
+                    rowIndex: this.data.indexOf(x),
                   })),
                   buttonDefinition: button,
                 });
@@ -622,7 +1018,8 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
             type: 'text',
             options: {
               style: text.style,
-              value: this.sanitizer.bypassSecurityTrustHtml(text.value as any)
+              // Its HTML with what could run code taken out (scripts, event handlers); harmless markup stays.
+              value: this.sanitizer.sanitize(SecurityContext.HTML, text.value) ?? ''
             },
           });
         } else if (item.type === 'slider') {
@@ -695,7 +1092,7 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
                 return this.onToolbarButtonClick({
                   selectedRows: this.selection.selected.map(x => ({
                     row: x,
-                    rowIndex: this.visibleData.indexOf(x),
+                    rowIndex: this.data.indexOf(x),
                   })),
                   buttonDefinition: button,
                 });
