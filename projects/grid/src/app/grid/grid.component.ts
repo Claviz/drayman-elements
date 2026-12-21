@@ -103,6 +103,8 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
   // and when a hidden grid is shown, which the outer-box resize event misses.
   viewportObserver: ResizeObserver;
   viewportFrame: number;
+  // Set once onLoad has told the first rows: a measure before that is the first one, not a grid being shown.
+  loadTold = false;
   cellItemCache = new WeakMap<any, { sanitized: SafeHtml, parsedValue: string }>();
   // A missing grid counts as empty, as before.
   private gridJson = JSON.stringify({});
@@ -137,10 +139,17 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
   measureViewport() {
     const el = this.containerRef?.nativeElement;
     if (!el) return;
+    const hidden = !this.viewport.height || !this.viewport.width;
     this.viewport.top = el.scrollTop;
     this.viewport.left = el.scrollLeft;
     this.viewport.height = el.clientHeight;
     this.viewport.width = this.usableClientWidth;
+    // A grid that loaded hidden (on a tab not shown yet) told onLoad it shows no rows: once it is shown, onScroll says
+    // which rows it shows, so a component that sends only those sends them. Whichever measure sees it first (a resize,
+    // or the render that showed it) tells.
+    if (this.loadTold && hidden && this.viewport.height && this.viewport.width) {
+      this.resized$.next();
+    }
   }
 
   // Layout is done when the observer fires, so measuring styles no cell early. Drawing waits for the next frame: a
@@ -570,6 +579,7 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
         ? Math.ceil(scrollEl.clientHeight / this._cellHeight)
         : this.rowCount,
     });
+    this.loadTold = true;
     this.updateVisibleWindow();
   }
 
@@ -712,7 +722,7 @@ export class GridComponent implements OnInit, OnChanges, AfterViewInit, OnDestro
     }
 
     // The box's usable width depends on whether the rows overflow it.
-    if (changes.rowCount || changes.cellHeight || changes.cellWidth || changes.scrollbarWidth) {
+    if (changes.rowCount || changes.columnCount || changes.cellHeight || changes.cellWidth || changes.scrollbarWidth || changes.gridStyle) {
       shouldRecalc = true;
     }
 
