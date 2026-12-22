@@ -1,4 +1,4 @@
-<div [ngSwitch]="chart?.type" style="width: 100%; height: 100%;" (resized)="onResized($event)" #chartContainer>
+<div [ngSwitch]="drawn" class="chart" [style.--legend-max-height]="legendMaxHeight" #box>
     <ng-container *ngSwitchCase="'verticalBar'">
         <ngx-charts-bar-vertical
             [view]="chart.view"
@@ -37,9 +37,9 @@
             [showDataLabel]="chart.showDataLabel"
             [dataLabelFormatting]="chart.dataLabelFormatting"
             [noBarWhenZero]="chart.noBarWhenZero"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-bar-vertical>
     </ng-container>
 
@@ -81,9 +81,9 @@
             [showDataLabel]="chart.showDataLabel"
             [dataLabelFormatting]="chart.dataLabelFormatting"
             [noBarWhenZero]="chart.noBarWhenZero"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-bar-horizontal>
     </ng-container>
 
@@ -125,9 +125,9 @@
             [showDataLabel]="chart.showDataLabel"
             [dataLabelFormatting]="chart.dataLabelFormatting"
             [noBarWhenZero]="chart.noBarWhenZero"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-bar-vertical-2d>
     </ng-container>
 
@@ -169,9 +169,9 @@
             [showDataLabel]="chart.showDataLabel"
             [dataLabelFormatting]="chart.dataLabelFormatting"
             [noBarWhenZero]="chart.noBarWhenZero"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-bar-horizontal-2d>
     </ng-container>
 
@@ -211,9 +211,9 @@
             [showDataLabel]="chart.showDataLabel"
             [dataLabelFormatting]="chart.dataLabelFormatting"
             [noBarWhenZero]="chart.noBarWhenZero"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-bar-vertical-stacked>
     </ng-container>
 
@@ -253,9 +253,9 @@
             [showDataLabel]="chart.showDataLabel"
             [dataLabelFormatting]="chart.dataLabelFormatting"
             [noBarWhenZero]="chart.noBarWhenZero"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-bar-horizontal-stacked>
     </ng-container>
 
@@ -292,9 +292,9 @@
             [barPadding]="chart.barPadding"
             [roundDomains]="chart.roundDomains"
             [noBarWhenZero]="chart.noBarWhenZero"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-bar-vertical-normalized>
     </ng-container>
 
@@ -331,9 +331,9 @@
             [barPadding]="chart.barPadding"
             [roundDomains]="chart.roundDomains"
             [noBarWhenZero]="chart.noBarWhenZero"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-bar-horizontal-normalized>
     </ng-container>
 
@@ -359,10 +359,10 @@
             [tooltipText]="chart.tooltipText"
             [labelFormatting]="chart.labelFormatting"
             [schemeType]="chart.schemeType"
-            (select)="onSelect && onSelect($event)"
-            (dblclick)="onDblClick && onDblClick($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (dblclick)="doubleClicked($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-pie-chart>
     </ng-container>
 
@@ -381,9 +381,9 @@
             [valueFormatting]="chart.valueFormatting"
             [nameFormatting]="chart.nameFormatting"
             [percentageFormatting]="chart.percentageFormatting"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-advanced-pie-chart>
     </ng-container>
 
@@ -400,9 +400,9 @@
             [label]="chart.label"
             [minWidth]="chart.minWidth"
             [designatedTotal]="chart.designatedTotal"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-pie-grid>
     </ng-container>
 
@@ -422,7 +422,7 @@
             [valueFormatting]="chart.valueFormatting"
             [labelFormatting]="chart.labelFormatting"
             [designatedTotal]="chart.designatedTotal"
-            (select)="onSelect && onSelect($event)">
+            (select)="selected($event)">
         </ngx-charts-number-card>
     </ng-container>
 
@@ -452,9 +452,9 @@
             [valueFormatting]="chart.valueFormatting"
             [activeEntries]="chart.activeEntries"
             [tooltipDisabled]="chart.tooltipDisabled"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-gauge>
     </ng-container>
 
@@ -472,7 +472,7 @@
             [previousValue]="chart.previousValue"
             [units]="chart.units"
             [valueFormatting]="chart.valueFormatting"
-            (select)="onSelect && onSelect($event)">
+            (select)="selected($event)">
         </ngx-charts-linear-gauge>
     </ng-container>
 
@@ -514,9 +514,11 @@
             [xScaleMax]="chart.xScaleMax"
             [yScaleMin]="chart.yScaleMin"
             [yScaleMax]="chart.yScaleMax"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
+            <ng-template #tooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="pointTooltip; context: { $implicit: model }"></ng-container></ng-template>
+            <ng-template #seriesTooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="seriesTooltip; context: { $implicit: model }"></ng-container></ng-template>
         </ngx-charts-area-chart>
     </ng-container>
 
@@ -552,9 +554,11 @@
             [yAxisTicks]="chart.yAxisTicks"
             [roundDomains]="chart.roundDomains"
             [tooltipDisabled]="chart.tooltipDisabled"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
+            <ng-template #tooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="pointTooltip; context: { $implicit: model }"></ng-container></ng-template>
+            <ng-template #seriesTooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="seriesTooltip; context: { $implicit: model }"></ng-container></ng-template>
         </ngx-charts-area-chart-normalized>
     </ng-container>
 
@@ -594,9 +598,11 @@
             [xScaleMax]="chart.xScaleMax"
             [yScaleMin]="chart.yScaleMin"
             [yScaleMax]="chart.yScaleMax"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
+            <ng-template #tooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="pointTooltip; context: { $implicit: model }"></ng-container></ng-template>
+            <ng-template #seriesTooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="seriesTooltip; context: { $implicit: model }"></ng-container></ng-template>
         </ngx-charts-area-chart-stacked>
     </ng-container>
 
@@ -641,9 +647,11 @@
             [xScaleMax]="chart.xScaleMax"
             [yScaleMin]="chart.yScaleMin"
             [yScaleMax]="chart.yScaleMax"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
+            <ng-template #tooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="pointTooltip; context: { $implicit: model }"></ng-container></ng-template>
+            <ng-template #seriesTooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="seriesTooltip; context: { $implicit: model }"></ng-container></ng-template>
         </ngx-charts-line-chart>
     </ng-container>
 
@@ -683,9 +691,10 @@
             [xScaleMax]="chart.xScaleMax"
             [yScaleMin]="chart.yScaleMin"
             [yScaleMax]="chart.yScaleMax"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
+            <ng-template #tooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="bubbleTooltip; context: { $implicit: model }"></ng-container></ng-template>
         </ngx-charts-bubble-chart>
     </ng-container>
 
@@ -722,9 +731,9 @@
             [activeEntries]="chart.activeEntries"
             [tooltipDisabled]="chart.tooltipDisabled"
             [tooltipText]="chart.tooltipText"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
         </ngx-charts-heat-map>
     </ng-container>
 
@@ -740,7 +749,8 @@
             [tooltipDisabled]="chart.tooltipDisabled"
             [valueFormatting]="chart.valueFormatting"
             [labelFormatting]="chart.labelFormatting"
-            (select)="onSelect && onSelect($event)">
+            (select)="selected($event)">
+            <ng-template #tooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="pointTooltip; context: { $implicit: model }"></ng-container></ng-template>
         </ngx-charts-tree-map>
     </ng-container>
 
@@ -776,9 +786,34 @@
             [labelTrim]="chart.labelTrim"
             [labelTrimSize]="chart.labelTrimSize"
             [autoScale]="chart.autoScale"
-            (select)="onSelect && onSelect($event)"
-            (activate)="onActivate && onActivate($event)"
-            (deactivate)="onDeactivate && onDeactivate($event)">
+            (select)="selected($event)"
+            (activate)="activated($event)"
+            (deactivate)="deactivated($event)">
+            <ng-template #tooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="pointTooltip; context: { $implicit: model }"></ng-container></ng-template>
         </ngx-charts-polar-chart>
     </ng-container>
 </div>
+<div class="default-size"></div>
+
+<ng-template #pointTooltip let-point>
+    <span class="tooltip-label">{{ pointName(point) }}</span>
+    <span class="tooltip-val">{{ pointValue(point) }}</span>
+</ng-template>
+
+<ng-template #bubbleTooltip let-point>
+    <span class="tooltip-label">{{ pointName(point) }}</span>
+    <span class="tooltip-label">
+        {{ chart.xAxisLabel ? chart.xAxisLabel + ': ' : '' }}{{ name(point.x) }}<br>
+        {{ chart.yAxisLabel ? chart.yAxisLabel + ': ' : '' }}{{ write(point.y) }}
+    </span>
+    <span class="tooltip-val">{{ write(point.r) }}</span>
+</ng-template>
+
+<ng-template #seriesTooltip let-points>
+    <div class="area-tooltip-container">
+        <div *ngFor="let point of points" class="tooltip-item">
+            <span class="tooltip-item-color" [style.background-color]="point.color"></span>
+            {{ point.series }}: {{ pointValue(point) }}
+        </div>
+    </div>
+</ng-template>

@@ -1,0 +1,100 @@
+// The chart fills the element, and the element takes its height from its own style or its parent: the chart never sizes
+// what it measures. The element's padding stays around the chart.
+:host {
+    display: block;
+    position: relative;
+    height: 100%;
+    min-height: 0;
+    // Inherited: its end tells that the text colour changed, and with it what the chart lies on.
+    transition: color 1ms;
+}
+
+.chart {
+    position: absolute;
+    inset: 0;
+    padding: inherit;
+}
+
+// Gives the element a size where neither its style nor its parent does, and takes no more than they give where they do.
+.default-size {
+    height: 300px;
+    max-height: 100%;
+    // As wide as this only in a place as wide as its content: a column that can shrink to nothing keeps no place from
+    // being narrower.
+    display: grid;
+    grid-template-columns: minmax(0, 400px);
+}
+
+// A chart given its own view is that size.
+:host([data-sized-by-view]) {
+    height: auto;
+
+    .chart {
+        position: static;
+        padding: 0;
+        // ngx-charts floats what it draws.
+        display: flow-root;
+    }
+
+    .default-size {
+        display: none;
+    }
+}
+
+:host([data-static]) ::ng-deep {
+    .bar, .arc, .cell, .card, .circle, .line-series, .legend-label, .linear-gauge, .advanced-pie-legend .legend-item {
+        cursor: default !important;
+    }
+}
+
+// Axes, labels and the legend in the text colour the chart is given, thin and quiet, on any background.
+:host ::ng-deep {
+    .ngx-charts {
+        fill: currentColor;
+    }
+
+    .ngx-charts .gridline-path {
+        stroke: currentColor;
+        stroke-opacity: 0.16;
+    }
+
+    // Beside or under the plot, which floats too. In a line of text they would be as high as the line, taller than the
+    // chart's place.
+    .chart-legend, .advanced-pie-legend-wrapper {
+        float: left;
+    }
+
+    .chart-legend {
+
+        .legend-title {
+            font-weight: 500;
+            margin-left: 8px;
+        }
+
+        .legend-labels {
+            background: none;
+        }
+
+        .legend-label, .legend-label:hover, .legend-label .active .legend-label-text {
+            color: inherit;
+        }
+
+        .legend-label {
+            margin: 4px 8px;
+        }
+
+        // A scale's numbers beside the middle of its bar.
+        .horizontal-legend.scale-legend {
+            align-items: center;
+        }
+
+        .horizontal-legend.scale-legend .scale-legend-wrap {
+            align-self: stretch;
+        }
+
+        .horizontal-legend.legend-labels {
+            white-space: normal;
+            max-height: var(--legend-max-height) !important;
+        }
+    }
+}

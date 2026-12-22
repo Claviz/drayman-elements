@@ -1,17 +1,50 @@
-import { AfterViewInit, Component, Input, OnChanges, ViewChild, ViewContainerRef } from '@angular/core';
+import { AfterViewChecked, AfterViewInit, ChangeDetectorRef, Component, ElementRef, HostBinding, HostListener, Input, NgZone, OnChanges, OnDestroy, ViewChild } from '@angular/core';
 import { TooltipService } from '@swimlane/ngx-charts';
-import { ResizedEvent } from 'angular-resize-event';
 
 import { DraymanNgxCharts, DraymanNgxChartType } from '../models/ngx-charts-options';
+import { knownOrders } from './ngx-charts-fixes';
+
+// Claviz's chart colours (DESIGN.md in claviz-forms-web, "Charts").
+const forest = '#193232', canvas = '#E7E3D9', sage = '#82AD94';
+const severalSeries = ['#105863', '#82AD94', '#FF4800', '#A7CE5F', '#A1DAB5', '#52805F', '#9E866B', '#FF7322', '#005700', '#6E3025', '#BFBBB4', '#282828'];
+// Those that can be seen on forest, after canvas.
+const severalSeriesOnDark = [canvas, '#82AD94', '#FF4800', '#A7CE5F', '#A1DAB5', '#9E866B', '#FF7322', '#BFBBB4'];
+
+// Narrower than this, the legend's column on the right (a sixth of the width) has no room for names.
+const legendOnRightFrom = 600;
+
+// What a Date becomes on its way to the browser.
+const isDate = (value: any) => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value);
+// A day without a time, such as a DATE from a database: midnight on the engine's clock, which is UTC.
+const isDay = (value: string) => value.endsWith('T00:00:00.000Z');
+
+const hasValue = (item: any) => item.value !== undefined && item.value !== null;
+
+// Plain bars: a name without a value keeps its place with no bar. ngx-charts fails on a bar without a value, so it gets
+// this one, which draws no bar and which bar labels leave empty.
+const noValue = -0;
+
+const escaped = (text: any) => String(text).replace(/[&<>"'`]/g, x => `&#${x.charCodeAt(0)};`);
+
+// Steps from one colour to the other, for a scale of values.
+const steps = (from: string, to: string) => {
+  const part = (color: string, i: number) => parseInt(color.substr(1 + i * 2, 2), 16);
+  return Array.from({ length: 10 }, (_, step) => '#' + [0, 1, 2]
+    .map(i => Math.round(part(from, i) + (part(to, i) - part(from, i)) * step / 10).toString(16).padStart(2, '0')).join(''));
+};
+
+// Where every chart's tooltip is drawn. ngx-charts keeps one place for all charts on the page: in one of the charts, it
+// went away with that chart and no other showed a tooltip any more. This one belongs to the page.
+let tooltips: HTMLElement;
 
 @Component({
   selector: 'drayman-ngx-charts-internal',
   templateUrl: './ngx-charts.component.html',
   styleUrls: ['./ngx-charts.component.scss']
 })
-export class NgxChartsComponent implements OnChanges, AfterViewInit {
+export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewChecked, OnDestroy {
 
-  @ViewChild('chartContainer', { read: ViewContainerRef, static: true }) public chartContainer: ViewContainerRef;
+  @ViewChild('box', { static: true }) private box: ElementRef<HTMLElement>;
 
   @Input() onSelect?: (data: any) => Promise<void>;
   @Input() onActivate?: (data: any) => Promise<void>;
@@ -64,6 +97,8 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit {
   @Input() yScaleMin?: number;
   @Input() showDataLabel?: boolean;
   @Input() dataLabelFormatting?: any;
+  @Input() valueFormat?: Intl.NumberFormatOptions;
+  @Input() locale?: string;
   @Input() cardColor?: string;
   @Input() bandColor?: string;
   @Input() emptyColor?: string;
@@ -106,37 +141,357 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit {
 
   chart: DraymanNgxCharts;
 
-  constructor(private tooltipService: TooltipService) { }
+  // The box the chart fills, and how much of it a legend below takes.
+  private size: [number, number] = [0, 0];
+  private legendHeight = 0;
+  private resized: ResizeObserver;
+  private dark = false;
 
-  ngAfterViewInit() {
-    this.tooltipService.injectionService.setRootViewContainer(this.chartContainer);
+  constructor(
+    tooltipService: TooltipService,
+    private host: ElementRef<HTMLElement>,
+    private changes: ChangeDetectorRef,
+    private zone: NgZone,
+  ) {
+    if (!tooltips?.isConnected) {
+      tooltips = document.body.appendChild(document.createElement('div'));
+      // Above everything a chart can be in: modals and pop-ups too.
+      tooltips.style.cssText = 'position: fixed; z-index: 1000001;';
+    }
+    tooltipService.injectionService.setRootViewContainer({ element: { nativeElement: tooltips } } as any);
   }
 
-  onResized(event: ResizedEvent) {
-    window.dispatchEvent(new Event('resize'));
+  // A chart that does nothing on a click shows no hand.
+  // (These are attributes because a changed className takes the element's classes away.)
+  @HostBinding('attr.data-static') get static(): '' | null {
+    return this.onSelect || this.type === 'pie' && this.onDblClick ? null : '';
+  }
+
+  // A chart given its own view is that size: it neither fills its place nor takes the default height.
+  @HostBinding('attr.data-sized-by-view') get sizedByView(): '' | null {
+    return this.view ? '' : null;
+  }
+
+  // What the chart lies on turned dark or light: the default colours follow.
+  @HostListener('transitionend', ['$event']) textColorChanged(event: TransitionEvent) {
+    if (event.target === this.host.nativeElement && event.propertyName === 'color') {
+      this.followBackground();
+    }
+  }
+
+  private followBackground() {
+    if (this.onDark() !== this.dark) {
+      this.ngOnChanges();
+      this.changes.detectChanges();
+    }
+  }
+
+  /** The most a legend below takes of the chart's height; it scrolls beyond that. */
+  get legendMaxHeight(): string {
+    return `${Math.floor((this.view?.[1] ?? this.size[1]) / 3)}px`;
+  }
+
+  /** The type to draw now: none before the chart has a size, nor for the types that fail without data. */
+  get drawn(): DraymanNgxChartType | null {
+    const failsEmpty = this.type === 'treeMap' || this.type === 'polarRadar';
+    return this.chart?.view && !(failsEmpty && !this.chart.results.length) ? this.type : null;
+  }
+
+  ngAfterViewInit() {
+    this.resized = new ResizeObserver(() => this.zone.run(() => this.measure()));
+    this.resized.observe(this.box.nativeElement);
+  }
+
+  ngAfterViewChecked() {
+    const legend = this.chart?.legendPosition === 'below' ? this.box.nativeElement.querySelector('.chart-legend') : null;
+    const height = legend ? Math.ceil(legend.getBoundingClientRect().height) : 0;
+    if (height !== this.legendHeight) {
+      this.legendHeight = height;
+      this.fit();
+    }
+  }
+
+  ngOnDestroy() {
+    this.resized?.disconnect();
+  }
+
+  private measure() {
+    const box = this.box.nativeElement;
+    // Hidden, such as in a closed tab: the size is known once it is shown.
+    if (!box.getClientRects().length) {
+      return;
+    }
+    const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(box);
+    const width = box.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+    const height = box.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
+    if (width !== this.size[0] || height !== this.size[1]) {
+      this.size = [width, height];
+      this.fit();
+    }
+    // Hidden, an element has no transition that tells of it.
+    this.followBackground();
+  }
+
+  private fit() {
+    if (!this.chart) {
+      return;
+    }
+    this.chart = { ...this.chart, view: this.view ?? this.fittedView(), legendPosition: this.legendPosition ?? this.fittedLegendPosition() };
+    this.changes.detectChanges();
+  }
+
+  // ngx-charts draws the plot as high as its view and a legend below under it: the plot gets what the legend leaves.
+  private fittedView(): [number, number] | undefined {
+    const [width, height] = this.size;
+    return width && height ? [width, Math.max(40, height - this.legendHeight)] : undefined;
+  }
+
+  private fittedLegendPosition(): 'right' | 'below' {
+    return (this.view?.[0] ?? this.size[0]) < legendOnRightFrom ? 'below' : 'right';
+  }
+
+  // Light text means a dark background.
+  private onDark(): boolean {
+    const [red, green, blue] = (getComputedStyle(this.host.nativeElement).color.match(/[\d.]+/g) ?? []).map(Number);
+    return red * 0.299 + green * 0.587 + blue * 0.114 > 128;
+  }
+
+  // The brand's colours, on what the chart lies on.
+  private defaultScheme(results: any[]) {
+    const main = this.dark ? canvas : forest;
+    if (this.type === 'heatMap' || this.schemeType === 'linear') {
+      return { domain: steps(sage, main) };
+    }
+    // Plain bars are one series, unless a legend tells their colours apart.
+    const oneSeries = ['numberCard', 'linearGauge'].includes(this.type) || ['verticalBar', 'horizontalBar'].includes(this.type) && !this.legend;
+    // Bars in groups have a colour per name in the group, everything else per result.
+    const names = /^(vertical|horizontal)Bar./.test(this.type) ? [].concat(...results.map(x => x.series.map(point => point.name))) : results.map(x => x.name);
+    return { domain: oneSeries || new Set(names.map(String)).size < 2 ? [main] : this.dark ? severalSeriesOnDark : severalSeries };
+  }
+
+  // Whether every date in the data is a day without a time, and how dates are written.
+  private wholeDays = false;
+  private dates: Intl.DateTimeFormat;
+
+  private readDates(results: any[]) {
+    const dates: string[] = [];
+    for (const result of results) {
+      for (const { name, x, y } of [result, ...(result.series ?? [])]) {
+        dates.push(...[name, x, y].filter(isDate));
+      }
+    }
+    this.wholeDays = dates.every(isDay);
+    const moments = this.wholeDays ? [] : dates.map(x => new Date(x));
+    // Times say what tells them apart, short enough for an axis.
+    this.dates = new Intl.DateTimeFormat(this.language, this.wholeDays ? {} : {
+      ...(new Set(moments.map(x => x.getFullYear())).size > 1 && { year: 'numeric' }),
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+      ...(moments.some(x => x.getSeconds()) && { second: '2-digit' }),
+      ...(moments.some(x => x.getMilliseconds()) && { second: '2-digit', fractionalSecondDigits: 3 }),
+    } as any);
+  }
+
+  // A date to draw. A day is that day for every viewer; a time is in the viewer's time zone.
+  private date(value: any): any {
+    if (!isDate(value)) {
+      return value;
+    }
+    const [year, month, day] = value.split(/\D/).map(Number);
+    const drawn = this.wholeDays && isDay(value) ? new Date(year, month - 1, day) : new Date(value);
+    // Events give it back as it was given.
+    drawn.toJSON = () => value;
+    return drawn;
+  }
+
+  // Dates and numbers that name bars, slices, series … are drawn as text: the text of a name, by the name as given, and
+  // the name as given, by its text.
+  private texts = new Map<string, string>();
+  private given = new Map<string, any>();
+
+  private text(name: any): any {
+    const text = isDate(name) || typeof name === 'number' ? this.name(this.date(name)) : name;
+    if (text !== name) {
+      this.texts.set(String(name), text);
+      this.given.set(text, name);
+    }
+    return text;
+  }
+
+  // The data as ngx-charts can draw it: names on a time or number axis as they are, others as text, and no point without
+  // a value.
+  private drawable(results: any[]): any[] {
+    this.texts.clear();
+    this.given.clear();
+    const named = (item: any) => ({ ...item, name: this.text(item.name) });
+    if (this.type === 'numberCard') {
+      // A card without a value is an empty one.
+      return results.map(x => ({ ...named(x), value: x.value ?? null }));
+    }
+    if (this.type === 'verticalBar' || this.type === 'horizontalBar') {
+      return results.map(x => ({ ...named(x), value: x.value ?? noValue }));
+    }
+    const point = (item: any) => this.type === 'bubble' ? { ...named(item), x: this.date(item.x), y: this.date(item.y) }
+      : /^(area|line)/.test(this.type) ? { ...item, name: this.date(item.name) }
+      // Numbers around a radar are angles.
+      : this.type === 'polarRadar' && typeof item.name === 'number' ? item : named(item);
+    const drawable = results
+      .filter(x => x.series || hasValue(x))
+      .map(x => x.series ? { ...named(x), series: x.series.filter(item => this.type === 'bubble' || hasValue(item)).map(point) } : named(x));
+    knownOrders.set(drawable, this.orderOfValues(results));
+    return drawable;
+  }
+
+  // Dates and numbers drawn as text, in the order of their values when every series has them in that order, up or down.
+  private orderOfValues(results: any[]): string[] {
+    const value = (name: any) => isDate(name) ? Date.parse(name) : typeof name === 'number' ? name : NaN;
+    const all = results.map(x => (x.series ?? []).map(point => value(point.name)) as number[]);
+    const names = [].concat(...results.map(x => (x.series ?? []).map(point => point.name)));
+    const direction = names.some(x => isNaN(value(x))) ? undefined
+      : [1, -1].find(step => all.every(values => values.every((x, i) => !i || (x - values[i - 1]) * step >= 0)));
+    return direction ? names.sort((a, b) => (value(a) - value(b)) * direction).map(x => this.drawnName(x)) : [];
+  }
+
+  // A name that a setting or a tick refers to, as it is drawn.
+  private drawnName(name: any): any {
+    return this.texts.get(String(name)) ?? name;
+  }
+
+  // The language numbers and dates are written in: the browser's when none is given or it doesn't know the one given.
+  private language: string | undefined;
+
+  private readLanguage() {
+    try {
+      this.language = this.locale ? Intl.NumberFormat.supportedLocalesOf(this.locale)[0] : undefined;
+    } catch (error) {
+      console.error(error);
+      this.language = undefined;
+    }
+  }
+
+  private numberFormat(options: Intl.NumberFormatOptions): Intl.NumberFormat {
+    try {
+      return new Intl.NumberFormat(this.language, options);
+    } catch (error) {
+      // An option the browser doesn't know: the chart is still drawn, with numbers in their plain form.
+      console.error(error);
+      return new Intl.NumberFormat(this.language);
+    }
+  }
+
+  private numbers: Intl.NumberFormat;
+  private nameNumbers: Intl.NumberFormat;
+
+  write(value: any): string {
+    return typeof value === 'number' ? this.numbers.format(value + 0) : this.name(value);
+  }
+
+  name(name: any): string {
+    return name instanceof Date ? this.dates.format(name) : typeof name === 'number' ? this.nameNumbers.format(name + 0) : String(name ?? '');
+  }
+
+  /** What a tooltip says: the point's name, after its series in charts with several. */
+  pointName(point: any): string {
+    return [point.series, point.name].map(x => this.name(x)).filter(Boolean).join(', ');
+  }
+
+  pointValue({ value, min, max }: any): string {
+    const range = min !== undefined && max !== undefined ? ` (${this.write(min)} - ${this.write(max)})`
+      : min !== undefined ? ` (\u2265${this.write(min)})` : max !== undefined ? ` (\u2264${this.write(max)})` : '';
+    return this.write(value) + range;
+  }
+
+  // Tooltips of the types that take text; the other types take the template's.
+  private tooltipTextOf() {
+    const text = (point: any) => `<span class="tooltip-label">${escaped(this.pointName(point))}</span><span class="tooltip-val">${escaped(this.pointValue(point))}</span>`;
+    if (this.type === 'heatMap') {
+      return cell => text({ series: cell.series, name: cell.label, value: cell.data });
+    }
+    return ({ data }) => text({ name: data.name, value: data.value });
+  }
+
+  // A point as it is in the data, with names that were drawn as text as they were given.
+  private asGiven(point: any): any {
+    const given = (name: any) => this.given.has(name) ? this.given.get(name) : name;
+    return point && typeof point === 'object'
+      ? { ...point, ...('name' in point && { name: given(point.name) }), ...('series' in point && { series: given(point.series) }) } : point;
+  }
+
+  // A name in the legend comes as text.
+  selected(data: any) {
+    this.onSelect?.(this.asGiven(typeof data === 'string' ? { name: data } : data));
+  }
+
+  activated({ value, entries }: any) {
+    this.onActivate?.({ value: this.asGiven(value), entries: entries?.map(x => this.asGiven(x)) });
+  }
+
+  deactivated({ value, entries }: any) {
+    this.onDeactivate?.({ value: this.asGiven(value), entries: entries?.map(x => this.asGiven(x)) });
+  }
+
+  // Besides a slice's double click, Angular passes on the browser's own from anywhere in the chart, such as the legend.
+  doubleClicked(event: any) {
+    if (event.data) {
+      this.onDblClick?.({ data: this.asGiven(event.data) });
+    }
   }
 
   ngOnChanges() {
+    this.dark = this.onDark();
+    this.readLanguage();
+    this.numbers = this.numberFormat(this.valueFormat);
+    // Numbers that name points are often years: 2026, but 12,000.
+    this.nameNumbers = this.numberFormat({ maximumSignificantDigits: 15, useGrouping: 'min2' as any });
+    this.readDates(this.results ?? []);
+    const results = this.drawable(this.results ?? []);
     const isGauge = this.type === 'gauge' || this.type === 'linearGauge';
+    // The gauge's own scale grows with a value beyond it and never shrinks back, so it is given one that holds them all.
+    const gaugeValues = (this.type === 'gauge' ? results.map(x => x.value) : [this.value, this.previousValue]).filter(x => typeof x === 'number');
+    const min = isGauge ? Math.min(this.min ?? 0, ...gaugeValues) : this.min;
+    const max = isGauge ? Math.max(this.max ?? 100, ...gaugeValues) : this.max;
+
+    const written = this.valueFormat || this.locale ? (value: any) => this.write(value) : undefined;
+    const barLabels = (value: any) => Object.is(value, noValue) ? '' : this.write(value);
+    // Ticks as they are, 1 as 1: ngx-charts rounds them all to the decimals of an axis with more ticks than it draws.
+    const plain = this.numberFormat({ maximumSignificantDigits: 15 });
+    // (The + 0 writes -0, where an axis with only missing or negative values can start, as 0.)
+    const plainTicks = (value: any) => typeof value === 'number' ? plain.format(value + 0) : String(value);
+    const nameTicks = (value: any) => this.name(value);
+    const valueTicks = this.valueFormat && !this.type?.endsWith('Normalized') ? written : plainTicks;
+    const horizontal = this.type?.startsWith('horizontal');
+    const across = this.alongAxis(results, 'x');
+    const datesUp = this.alongAxis(results, 'y') === 'times';
+    const xTicks = horizontal ? valueTicks : across === 'numbers' ? nameTicks : across === 'times' ? this.timeTicks() : undefined;
+    const yTicks = horizontal || this.type === 'heatMap' ? undefined : datesUp ? this.timeTicks() : valueTicks;
+    const namedTick = (tick: any) => /^(area|line|bubble)/.test(this.type) ? this.date(tick) : this.drawnName(tick);
+
+    // Dates with a time are not cut: their ends tell them apart. Results are along one axis, a heat map's points up the other.
+    const tickLength = (items: any[]) => !this.wholeDays && items.some(x => isDate(x.name)) ? 40 : 16;
+    const given = this.results ?? [];
+    const points = this.type === 'heatMap' ? [].concat(...given.map(x => x.series ?? [])) : [];
+    // A gauge's scale to about three digits of a step: 16.7 and 33.3, but also 0.0005 and 0.001.
+    const stepDigits = 2 - Math.floor(Math.log10((max - min) / (this.bigSegments ?? 10)));
+    const gaugeTicks = this.numberFormat({ maximumFractionDigits: Math.min(Math.max(stepDigits, 0), 20) || 0 });
 
     this.chart = {
       type: this.type,
-      results: this.results ?? [],
-      view: this.view,
-      legendTitle: this.legendTitle ?? 'Legend',
-      scheme: this.scheme ?? 'cool',
-      animations: this.animations ?? true,
+      results,
+      view: this.view ?? this.fittedView(),
+      legendTitle: this.legendTitle ?? '',
+      scheme: this.scheme ?? this.defaultScheme(results),
+      // These count their numbers up, starting before they have the format, and never write them in it.
+      animations: ['advancedPie', 'treeMap'].includes(this.type) && written ? false : this.animations ?? true,
       legend: this.legend ?? false,
       labels: this.labels ?? false,
-      customColors: this.customColors,
+      customColors: this.customColors?.map(x => ({ ...x, name: String(this.drawnName(x.name)) })),
       schemeType: this.schemeType ?? 'ordinal',
       explodeSlices: this.explodeSlices ?? false,
       doughnut: this.doughnut ?? false,
       arcWidth: this.arcWidth ?? 0.25,
       gradient: this.gradient ?? false,
-      activeEntries: this.activeEntries ?? [],
+      activeEntries: (this.activeEntries ?? []).map(x => ({ ...x, name: this.drawnName(x.name), ...('series' in x && { series: this.drawnName(x.series) }) })),
       tooltipDisabled: this.tooltipDisabled ?? false,
-      tooltipText: this.tooltipText,
+      tooltipText: this.tooltipText ?? this.tooltipTextOf(),
       trimLabels: this.trimLabels ?? true,
       maxLabelLength: this.maxLabelLength ?? 10,
       xAxis: this.xAxis,
@@ -149,33 +504,33 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit {
       trimXAxisTicks: this.trimXAxisTicks ?? true,
       trimYAxisTicks: this.trimYAxisTicks ?? true,
       rotateXAxisTicks: this.rotateXAxisTicks ?? true,
-      maxXAxisTickLength: this.maxXAxisTickLength ?? 16,
-      maxYAxisTickLength: this.maxYAxisTickLength ?? 16,
-      xAxisTickFormatting: this.xAxisTickFormatting,
-      yAxisTickFormatting: this.yAxisTickFormatting,
-      axisTickFormatting: this.axisTickFormatting,
-      xAxisTicks: this.xAxisTicks,
-      yAxisTicks: this.yAxisTicks,
+      maxXAxisTickLength: this.maxXAxisTickLength ?? tickLength(horizontal ? [] : given),
+      maxYAxisTickLength: this.maxYAxisTickLength ?? tickLength(horizontal ? given : points),
+      xAxisTickFormatting: this.xAxisTickFormatting ?? xTicks,
+      yAxisTickFormatting: this.yAxisTickFormatting ?? yTicks,
+      axisTickFormatting: this.axisTickFormatting ?? (this.valueFormat ? written : value => gaugeTicks.format(value)),
+      xAxisTicks: horizontal ? this.xAxisTicks : this.xAxisTicks?.map(namedTick),
+      yAxisTicks: horizontal || this.type === 'heatMap' || datesUp ? this.yAxisTicks?.map(namedTick) : this.yAxisTicks,
       barPadding: this.barPadding ?? 8,
       groupPadding: this.groupPadding ?? 16,
       roundDomains: this.roundDomains ?? false,
       roundEdges: this.roundEdges ?? true,
       noBarWhenZero: this.noBarWhenZero ?? true,
-      xScaleMax: this.xScaleMax,
-      xScaleMin: this.xScaleMin,
+      xScaleMax: this.date(this.xScaleMax),
+      xScaleMin: this.date(this.xScaleMin),
       yScaleMax: this.yScaleMax,
       yScaleMin: this.yScaleMin,
       showDataLabel: this.showDataLabel ?? false,
-      dataLabelFormatting: this.dataLabelFormatting,
+      dataLabelFormatting: this.dataLabelFormatting ?? barLabels,
       cardColor: this.cardColor,
       bandColor: this.bandColor,
       emptyColor: this.emptyColor ?? 'rgba(0, 0, 0, 0)',
       innerPadding: this.innerPadding ?? (this.type === 'heatMap' ? 8 : 15),
       textColor: this.textColor,
-      legendPosition: this.legendPosition ?? 'right',
-      min: this.min ?? (isGauge ? 0 : undefined),
-      max: this.max ?? (isGauge ? 100 : undefined),
-      units: this.units,
+      legendPosition: this.legendPosition ?? this.fittedLegendPosition(),
+      min,
+      max,
+      units: this.units ?? '',
       bigSegments: this.bigSegments ?? 10,
       smallSegments: this.smallSegments ?? 5,
       showAxis: this.showAxis ?? true,
@@ -198,14 +553,34 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit {
       label: this.label ?? 'Total',
       minWidth: this.minWidth ?? 150,
       designatedTotal: this.designatedTotal,
-      valueFormatting: this.valueFormatting,
+      valueFormatting: this.valueFormatting ?? (this.type === 'numberCard' && written ? card => written(card.value) : written),
       nameFormatting: this.nameFormatting,
-      percentageFormatting: this.percentageFormatting,
+      percentageFormatting: this.percentageFormatting ?? Math.round,
       labelFormatting: this.labelFormatting,
       showSeriesOnHover: this.showSeriesOnHover ?? true,
       yAxisMinScale: this.yAxisMinScale ?? 0,
       labelTrim: this.labelTrim ?? true,
       labelTrimSize: this.labelTrimSize ?? 10,
     };
+  }
+
+  // A time axis: each tick says what is new there, a time, a day, a month or a year.
+  private timeTicks() {
+    const format = (options: any) => new Intl.DateTimeFormat(this.language, options);
+    const time = { hour: 'numeric', minute: '2-digit' };
+    const [seconds, minutes, day, month, year] = [
+      format({ ...time, second: '2-digit' }), format(time), format({ month: 'short', day: 'numeric' }), format({ month: 'long' }), format({ year: 'numeric' }),
+    ];
+    return (date: Date) => (date.getSeconds() ? seconds : date.getHours() || date.getMinutes() ? minutes
+      : date.getDate() > 1 ? day : date.getMonth() ? month : year).format(date);
+  }
+
+  // What lies along an axis of numbers or of time: the names in lines and areas, the places of bubbles.
+  private alongAxis(results: any[], axis: 'x' | 'y'): 'numbers' | 'times' | undefined {
+    if (!(this.type === 'bubble' || axis === 'x' && /^(area|line)/.test(this.type))) {
+      return undefined;
+    }
+    const values = [].concat(...results.map(x => x.series.map(point => this.type === 'bubble' ? point[axis] : point.name)));
+    return !values.length ? undefined : values.every(x => typeof x === 'number') ? 'numbers' : values.every(x => x instanceof Date) ? 'times' : undefined;
   }
 }

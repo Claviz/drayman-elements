@@ -43,38 +43,63 @@ export interface DraymanNgxChartSeries {
     series: Array<DraymanNgxChartDataItem | DraymanNgxChartBubbleDataItem>;
 }
 
+/** What was clicked: the data point as it is in `results`. A name in the legend comes as its `name` alone. */
+export interface DraymanNgxChartSelection {
+    /** As it is in `results`. A name given as a Date comes as its ISO text. */
+    name: any;
+    value?: number;
+    /** The series the point belongs to, in charts with several. */
+    series?: any;
+    /** The name as the chart writes it. */
+    label?: string;
+    extra?: any;
+    /** A bubble's place and size. */
+    x?: any;
+    y?: any;
+    r?: number;
+}
+
 export interface DraymanNgxCharts {
     /**
-     * Executed when a chart data point is selected.
+     * Executed when a data point or a name in the legend is clicked. Without it (and without onDblClick on a pie) the
+     * chart shows no hand.
      */
-    onSelect?: ElementEvent<{ data: any }>;
+    onSelect?: ElementEvent<DraymanNgxChartSelection>;
     /**
-     * Executed when the pointer enters a chart data point.
+     * Executed when the pointer enters a data point: `value` is the point, `entries` every point that is active.
      */
-    onActivate?: ElementEvent<{ data: any }>;
+    onActivate?: ElementEvent<{ value: any; entries: any[] }>;
     /**
-     * Executed when the pointer leaves a chart data point.
+     * Executed when the pointer leaves a data point: `value` is the point, `entries` every point still active.
      */
-    onDeactivate?: ElementEvent<{ data: any }>;
+    onDeactivate?: ElementEvent<{ value: any; entries: any[] }>;
     /**
-     * Executed when a pie slice is double-clicked.
+     * Executed when a pie slice is double-clicked: `data` is the slice.
      */
-    onDblClick?: ElementEvent<{ data: any }>;
+    onDblClick?: ElementEvent<{ data: DraymanNgxChartSelection }>;
     type: DraymanNgxChartType;
     /**
      * Chart data. Most charts accept either a single series of `{ name, value }`
      * items or a multi-series array of `{ name, series }` items. Bubble charts
      * use `{ name, x, y, r }` points. Linear gauges use `value` instead.
+     *
+     * A name (or a bubble's x or y) given as a Date is drawn as a date, on lines, areas and bubbles along a time axis. When
+     * every Date is midnight UTC, as a DATE from a database is, they are days, the same for every viewer; otherwise times
+     * are in the viewer's time zone. A point without a value is left out; in plain bars its name keeps its place.
      */
     results?: any[];
     /**
-     * Fixed chart dimensions `[width, height]`. When omitted, the chart fills
-     * its parent container.
+     * Fixed chart dimensions `[width, height]`. When omitted, the whole chart, with its legend, fills the element, which
+     * takes its height from its own style or its parent, or is 300px high when neither gives one.
      */
     view?: [number, number];
+    /** A heading over the legend. None by default. */
     legendTitle?: string;
     /**
-     * Color scheme of the chart.
+     * Colours of the chart: `{ domain: ['#193232', '#82AD94'] }` or the name of an ngx-charts scheme, such as 'cool'. By default
+     * Claviz's chart colours: forest for one series, the brand's order for several (also for plain bars with a legend), sage to
+     * forest for a scale of values (heat maps and schemeType 'linear'). When the element's text colour is light, the colours
+     * are those that can be seen on forest.
      */
     scheme?: any;
     /**
@@ -128,11 +153,20 @@ export interface DraymanNgxCharts {
     yScaleMin?: number;
     showDataLabel?: boolean;
     dataLabelFormatting?: any;
+    /**
+     * How values are written on the value axis, in data labels, tooltips, cards, tree maps, advanced pies and gauges: Intl.NumberFormat
+     * options, such as `{ style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }`. Shares in percent (normalized
+     * charts) and the totals under a pie grid's pies keep their own form.
+     */
+    valueFormat?: Intl.NumberFormatOptions;
+    /** The language numbers and dates are written in, such as 'lv-LV'. The browser's by default. */
+    locale?: string;
     cardColor?: string;
     bandColor?: string;
     emptyColor?: string;
     innerPadding?: number | number[];
     textColor?: string;
+    /** By default the legend is on the right of a chart 600px wide or more and below a narrower one. */
     legendPosition?: 'right' | 'below';
     min?: number;
     max?: number;
