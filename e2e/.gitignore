@@ -1,0 +1,8 @@
+/node_modules
+# The elements under test and the compiled components
+/.elements
+/.drayman
+# Made by Drayman from the components
+/src/components/index.d.ts
+/playwright-report
+/test-results

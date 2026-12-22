@@ -1,0 +1,14 @@
+{
+    "compilerOptions": {
+        "target": "ES2022",
+        "module": "CommonJS",
+        "jsxImportSource": "@drayman/core",
+        "jsx": "react-jsx",
+        "esModuleInterop": true,
+        "allowJs": true,
+        "noEmit": true,
+        "skipLibCheck": true,
+        "types": ["@drayman/types", "@drayman/elements", "node"]
+    },
+    "include": ["src", "tests", "*.ts"]
+}

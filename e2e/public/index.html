@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <title>Drayman elements</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/indigo-pink.css">
+    <script src="/zone.min.js"></script>
+    <script src="/drayman-framework-client.js"></script>
+    <style>
+        body {
+            font-family: Roboto, sans-serif;
+        }
+    </style>
+</head>
+
+<body>
+    <script>
+        // The address names the component to show, with its props: /grid-hidden?rowsChangeWhenShown=yes
+        const element = document.createElement('drayman-element');
+        element.setAttribute('component', location.pathname.slice(1));
+        element.setAttribute('options', JSON.stringify(Object.fromEntries(new URLSearchParams(location.search))));
+        document.body.append(element);
+        initializeDraymanFramework();
+    </script>
+</body>
+
+</html>
