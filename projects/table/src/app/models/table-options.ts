@@ -71,9 +71,10 @@ export interface DraymanTable {
      */
     rowStyle?: any[];
     /**
-     * Which rows a click does something on, when only some do (a totals row doesn't), by each row's place in data. A row
-     * a click does something on shows a hand and a hover colour; without onCellClick or onCellDblClick no row does, and
-     * without clickableRows every row does when one of them is set.
+     * Which rows a click acts on, when only some do (a totals row doesn't), by each row's place in data. Only those rows
+     * send onCellClick and onCellDblClick and show a hand and a hover colour; without clickableRows every row does when one
+     * of the two is set. Buttons and fields work in every row, and using one
+     * is no click on its row.
      */
     clickableRows?: boolean[];
     /**
@@ -182,7 +183,7 @@ export interface DraymanTable {
         rowIndex: number;
     }>;
     /**
-     * Event fired when user clicks a cell.
+     * Event fired when user clicks a cell. Using a button or a field in the cell doesn't fire it.
      */
     onCellClick?: ElementEvent<{
         row: DraymanTableRow;
@@ -190,7 +191,7 @@ export interface DraymanTable {
         rowIndex: number;
     }>;
     /**
-     * Event fired when user double-clicks a cell.
+     * Event fired when user double-clicks a cell. Using a button or a field in the cell doesn't fire it.
      */
     onCellDblClick?: ElementEvent<{
         row: DraymanTableRow;

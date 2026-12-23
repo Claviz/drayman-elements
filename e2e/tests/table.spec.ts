@@ -107,6 +107,77 @@ test('only the rows a click does something on show a hand', async ({ page }) => 
     await expect.poll(() => cursor('clickable', 0)).toBe('pointer');
     expect(await cursor('clickable', 1)).not.toBe('pointer');
     expect(await cursor('plain', 0)).not.toBe('pointer');
+    // A click beside the checkbox or the drag handle does nothing.
+    const cellCursor = (column: string) => page.locator(`.handles td.cdk-column-${column}`).first().evaluate(x => getComputedStyle(x).cursor);
+    expect(await cellCursor('name')).toBe('pointer');
+    expect(await cellCursor('__select__')).toBe('default');
+    expect(await cellCursor('__drag_handle__')).toBe('default');
+});
+
+test('a click or a double-click on a row that is not clickable reaches no component, and a button in it still does', async ({ page }) => {
+    await page.goto('/table-clickable-clicks');
+    const cell = (table: string, row: number) => page.locator(`.${table} td.cdk-column-name`).nth(row);
+    const said = (table: string) => page.locator(`.${table} .said`);
+    // Each row that isn't clickable is clicked before one that is, so a click it sent would come first.
+    for (const [row, all] of [[1, ''], [0, 'click 0'], [3, 'click 0'], [4, 'click 0'], [2, 'click 0, click 2'], [5, 'click 0, click 2, click 5']] as const) {
+        await cell('single', row).click();
+        await expect(said('single')).toHaveText(all);
+    }
+    await page.locator('.single td.cdk-column-act button').nth(1).click();
+    await expect(said('single')).toHaveText('click 0, click 2, click 5, button 1');
+
+    await cell('double', 1).dblclick();
+    await cell('double', 0).dblclick();
+    await expect(said('double')).toHaveText('double-click 0');
+    // With a double-click to wait for, a click is sent 400 ms after it.
+    await cell('double', 3).click();
+    await cell('double', 2).click();
+    await expect(said('double')).toHaveText('double-click 0, click 2');
+});
+
+test('using a button or a field in a clickable row is no click on the row', async ({ page }) => {
+    await page.goto('/table-field-clicks');
+    const said = page.locator('.said');
+    const cell = (field: string) => page.locator(`td.cdk-column-${field}`);
+    await expect(cell('name')).toBeVisible();
+    for (const [field, control] of [['act', 'button'], ['off', 'button'], ['paid', '.mat-checkbox-inner-container'], ['note', 'input'], ['amount', 'input'], ['size', '.mat-select-trigger'], ['day', 'input'], ['time', 'input'], ['file', 'drayman-file-uploader-internal']]) {
+        // Anything a field opens (a list, a calendar) is closed again; a disabled button is clicked too.
+        await cell(field).locator(control).first().click({ force: true });
+        await page.keyboard.press('Escape');
+    }
+    // Sent after the others, so a click one of them sent would be named before it.
+    await cell('name').click();
+    await expect(said).toHaveText('paid, name');
+    // On a control itself, no hand promises a click on the row.
+    for (const field of ['act', 'paid', 'note']) {
+        expect(await cell(field).locator('> *').evaluate(control => getComputedStyle(control).cursor), field).toBe('default');
+    }
+});
+
+test('two quick clicks on different rows are two clicks, not a double-click', async ({ page }) => {
+    await page.goto('/table-clickable-clicks');
+    await expect(page.locator('.double td.cdk-column-name').first()).toBeVisible();
+    await page.locator('.double td.cdk-column-name').evaluateAll((cells: HTMLElement[]) => { cells[0].click(); cells[2].click(); });
+    await expect(page.locator('.double .said')).toHaveText('click 0, click 2');
+});
+
+test('a disabled text field in a cell can\'t be typed in', async ({ page }) => {
+    await page.goto('/table-disabled-field');
+    const field = (row: number) => page.locator('drayman-table td.cdk-column-note input').nth(row);
+    await expect(field(0)).toBeEnabled();
+    await expect(field(1)).toBeDisabled();
+});
+
+test('a toolbar shows none of the items or buttons that were taken away', async ({ page }) => {
+    await page.goto('/table-toolbar-emptied');
+    const item = page.locator('drayman-table').getByRole('button', { name: 'Archive all' });
+    const button = page.locator('drayman-table').getByRole('button', { name: 'Pay all' });
+    await expect(button).toBeVisible();
+    await item.click();
+    await expect(page.getByText('Archived', { exact: true })).toBeVisible();
+    await expect(item).toHaveCount(0);
+    // Its items now hold only a button that waits for a selected row.
+    await expect(button).toHaveCount(0);
 });
 
 test('a table\'s cells and pinned columns take the padding and background it is given', async ({ page }) => {

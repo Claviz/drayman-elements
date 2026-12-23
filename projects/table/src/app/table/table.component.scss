@@ -17,6 +17,13 @@
     &:hover td {
         box-shadow: inset 0 0 0 9999px var(--hover-color, rgba(25, 50, 50, 0.04));
     }
+
+    // On a button or field, and beside the row's checkbox or drag handle, a click is no click on the row.
+    .cell-control,
+    .select-cell,
+    .drag-cell {
+        cursor: default;
+    }
 }
 
 .drag-handle {

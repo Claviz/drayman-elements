@@ -84,7 +84,7 @@
         <th mat-header-cell *matHeaderCellDef style="width: 50px">
           <div style="width: 50px"></div>
         </th>
-        <td mat-cell *matCellDef="let obj" style="width: 50px">
+        <td mat-cell *matCellDef="let obj" class="drag-cell" style="width: 50px">
           <mat-icon [ngStyle]="{ cursor: dragDisabled ? 'grab' : 'grabbing' }" class="drag-handle" cdkDragHandle
             (touchstart)="dragDisabled = false" (touchend)="dragDisabled = true" (mousedown)="dragDisabled = false"
             (mouseup)="dragDisabled = true">drag_indicator
@@ -122,7 +122,7 @@
           [style.background]="column.pinned ? pinnedCellBackground(rowIndex, columnIndex) : null">
           <ng-container [ngSwitch]="grid[rowIndex][columnIndex]?.type">
             <ng-container *ngSwitchCase="'button'">
-              <drayman-button-internal [label]="grid[rowIndex][columnIndex].options.label"
+              <drayman-button-internal class="cell-control" [label]="grid[rowIndex][columnIndex].options.label"
                 [onClick]="grid[rowIndex][columnIndex].options.onClick"
                 [view]="grid[rowIndex][columnIndex].options.view" [icon]="grid[rowIndex][columnIndex].options.icon"
                 [tooltip]="grid[rowIndex][columnIndex].options.tooltip"
@@ -133,12 +133,12 @@
               </drayman-button-internal>
             </ng-container>
             <ng-container *ngSwitchCase="'text-field'">
-              <drayman-text-field-internal [appearance]="grid[rowIndex][columnIndex].options.appearance"
+              <drayman-text-field-internal class="cell-control" [appearance]="grid[rowIndex][columnIndex].options.appearance"
                 [onValueChange]="grid[rowIndex][columnIndex].options.onValueChange"
                 [onFocus]="grid[rowIndex][columnIndex].options.onFocus"
                 [type]="grid[rowIndex][columnIndex].options.type" [value]="grid[rowIndex][columnIndex].options.value"
                 [label]="grid[rowIndex][columnIndex].options.label"
-                [disabled]="grid[rowIndex][columnIndex].options.placeholder"
+                [disabled]="grid[rowIndex][columnIndex].options.disabled"
                 [helpText]="grid[rowIndex][columnIndex].options.helpText"
                 [error]="grid[rowIndex][columnIndex].options.error"
                 [updateOnBlur]="grid[rowIndex][columnIndex].options.updateOnBlur"
@@ -148,7 +148,7 @@
               </drayman-text-field-internal>
             </ng-container>
             <ng-container *ngSwitchCase="'number-field'">
-              <drayman-number-field-internal [appearance]="grid[rowIndex][columnIndex].options.appearance"
+              <drayman-number-field-internal class="cell-control" [appearance]="grid[rowIndex][columnIndex].options.appearance"
                 [onValueChange]="grid[rowIndex][columnIndex].options.onValueChange"
                 [suggestions]="grid[rowIndex][columnIndex].options.suggestions"
                 [onFocus]="grid[rowIndex][columnIndex].options.onFocus"
@@ -163,7 +163,7 @@
               </drayman-number-field-internal>
             </ng-container>
             <ng-container *ngSwitchCase="'select'">
-              <drayman-select-internal [appearance]="grid[rowIndex][columnIndex].options.appearance"
+              <drayman-select-internal class="cell-control" [appearance]="grid[rowIndex][columnIndex].options.appearance"
                 [onValueChange]="grid[rowIndex][columnIndex].options.onValueChange"
                 [options]="grid[rowIndex][columnIndex].options.options"
                 [onSearchChange]="grid[rowIndex][columnIndex].options.onSearchChange"
@@ -176,14 +176,14 @@
                 [updateOnBlur]="grid[rowIndex][columnIndex].options.updateOnBlur"></drayman-select-internal>
             </ng-container>
             <ng-container *ngSwitchCase="'file-uploader'">
-              <drayman-file-uploader-internal [onUpload]="grid[rowIndex][columnIndex].options.onUpload"
+              <drayman-file-uploader-internal class="cell-control" [onUpload]="grid[rowIndex][columnIndex].options.onUpload"
                 [onRemoveUploaded]="grid[rowIndex][columnIndex].options.onRemoveUploaded"
                 [allowMultiple]="grid[rowIndex][columnIndex].options.allowMultiple"
                 [initialFiles]="grid[rowIndex][columnIndex].options.initialFiles">
               </drayman-file-uploader-internal>
             </ng-container>
             <ng-container *ngSwitchCase="'checkbox'">
-              <drayman-checkbox-internal [onValueChange]="grid[rowIndex][columnIndex].options.onValueChange"
+              <drayman-checkbox-internal class="cell-control" [onValueChange]="grid[rowIndex][columnIndex].options.onValueChange"
                 [value]="grid[rowIndex][columnIndex].options.value" [label]="grid[rowIndex][columnIndex].options.label"
                 [disabled]="grid[rowIndex][columnIndex].options.disabled"
                 [placeholder]="grid[rowIndex][columnIndex].options.placeholder"
@@ -193,7 +193,7 @@
               </drayman-checkbox-internal>
             </ng-container>
             <ng-container *ngSwitchCase="'datepicker'">
-              <drayman-datepicker-internal [appearance]="grid[rowIndex][columnIndex].options.appearance"
+              <drayman-datepicker-internal class="cell-control" [appearance]="grid[rowIndex][columnIndex].options.appearance"
                 [onValueChange]="grid[rowIndex][columnIndex].options.onValueChange"
                 [dateFormat]="grid[rowIndex][columnIndex].options.dateFormat"
                 [showTodayButton]="grid[rowIndex][columnIndex].options.showTodayButton"
@@ -207,7 +207,7 @@
               </drayman-datepicker-internal>
             </ng-container>
             <ng-container *ngSwitchCase="'timepicker'">
-              <drayman-timepicker-internal [appearance]="grid[rowIndex][columnIndex].options.appearance"
+              <drayman-timepicker-internal class="cell-control" [appearance]="grid[rowIndex][columnIndex].options.appearance"
                 [onValueChange]="grid[rowIndex][columnIndex].options.onValueChange"
                 [showNowButton]="grid[rowIndex][columnIndex].options.showNowButton"
                 [appearance]="grid[rowIndex][columnIndex].options.appearance"

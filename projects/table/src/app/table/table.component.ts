@@ -202,8 +202,8 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
   searchControl = new FormControl('');
   loading = false;
   noRecordsCellStyle = {};
-  cellClickCount = 0;
-  cellClickTimer;
+  // The click that waits to see whether a second one on its row makes it a double-click.
+  waitingClick: { dataIndex: number; send: () => void; timer: any } | null = null;
   id = generate();
   dragDisabled = true;
   pageChange = new Subject();
@@ -224,7 +224,7 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
   ngOnDestroy() {
     this.fitObserver?.disconnect();
     clearTimeout(this.fitTimer);
-    clearTimeout(this.cellClickTimer);
+    clearTimeout(this.waitingClick?.timer);
     cancelAnimationFrame(this.squeezeFrame);
   }
 
@@ -638,7 +638,7 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
     this.table.renderRows();
   }
 
-  // A row shows a hand and a hover colour only when a click on it does something.
+  // Whether a click on a row does something: only then does it send an event, and the row show a hand and a hover colour.
   rowClickable(rowIndex: number): boolean {
     return !!(this.onCellClick || this.onCellDblClick) && (this.clickableRows ? !!this.clickableRows[this.rowDataIndex(rowIndex)] : true);
   }
@@ -651,6 +651,10 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
   }
 
   onTableCellClick(event: MouseEvent, rowIndex, field: string) {
+    // Using a button or a field in a cell is no click on the row.
+    if (!this.rowClickable(rowIndex) || (event.target as Element).closest('.cell-control')) {
+      return;
+    }
     // The row and its place as they are at the click, also when an answer to a click waits for a second one.
     const dataIndex = this.rowDataIndex(rowIndex);
     const row = this.visibleData[rowIndex];
@@ -662,25 +666,20 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
       }
       return;
     }
-    this.cellClickCount++;
-    if (this.cellClickCount === 1) {
-      this.cellClickTimer = setTimeout(() => {
-        this.cellClickCount = 0;
-        this.onCellClick?.({
-          field,
-          rowIndex: dataIndex,
-          row,
-        });
-      }, 400);
-    } else if (this.cellClickCount === 2) {
-      clearTimeout(this.cellClickTimer);
-      this.cellClickCount = 0;
-      this.onCellDblClick?.({
-        field,
-        rowIndex: dataIndex,
-        row,
-      });
+    const waiting = this.waitingClick;
+    clearTimeout(waiting?.timer);
+    if (waiting?.dataIndex === dataIndex) {
+      this.waitingClick = null;
+      this.onCellDblClick({ field, rowIndex: dataIndex, row });
+      return;
     }
+    // A click on another row is no second click: the one that waited goes first.
+    waiting?.send();
+    const send = () => {
+      this.waitingClick = null;
+      this.onCellClick?.({ field, rowIndex: dataIndex, row });
+    };
+    this.waitingClick = { dataIndex, send, timer: setTimeout(send, 400) };
   }
 
   // The rows the table pages itself, searched and sorted, before paging. The rows given stay in their order, so a sort
@@ -877,7 +876,7 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
               style: cell.style,
               options: {
                 allowMultiple: fileUploaderCell.allowMultiple,
-                initialFiles: fileUploaderCell.initialFiles,
+                initialFiles: fileUploaderCell.initialFiles || [],
                 onUpload: this.onFileUpload ? async (data, files) => {
                   return this.onFileUpload({
                     row: shownRow,
@@ -987,6 +986,7 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
     }
     this.grid = newGrid;
     if (this.toolbarItems?.length) {
+      this.currentToolbarButtons = [];
       const items = [];
       for (let item of this.toolbarItems) {
         if (item.type === 'button') {
@@ -1072,6 +1072,7 @@ export class TableComponent implements OnInit, OnChanges, AfterViewInit, OnDestr
         this.currentToolbarItems = items;
       }
     } else {
+      this.currentToolbarItems = [];
       const buttons: {
         options: DraymanButton;
       }[] = [];
