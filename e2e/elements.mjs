@@ -19,7 +19,8 @@ const buildsFile = path.join(work, 'builds.json');
 const installedFrom = path.join(installed, '.installed-from');
 
 const read = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-const run = (cwd, command, ...args) => execFileSync(command, args, { cwd, stdio: 'inherit' });
+// The npm that runs this script, as Node runs it: on Windows npm is a .cmd file, which Node doesn't start by its name.
+const npm = (cwd, ...args) => execFileSync(process.execPath, [process.env.npm_execpath, ...args], { cwd, stdio: 'inherit' });
 
 function hash(...paths) {
     const sum = createHash('sha256');
@@ -46,7 +47,7 @@ function install(spec, from) {
     // A tag such as latest names another version tomorrow.
     if (read(installedFrom) === from && !/^[a-z]+$/.test(from)) return;
     fs.rmSync(installed, { recursive: true, force: true });
-    run(e2e, 'npm', 'install', '--no-save', '--no-audit', '--no-fund', '--loglevel=error', spec);
+    npm(e2e, 'install', '--no-save', '--no-audit', '--no-fund', '--loglevel=error', spec);
     fs.writeFileSync(installedFrom, from);
 }
 
@@ -69,7 +70,7 @@ function buildThisCheckout() {
         delete builds[name];
         save();
         fs.rmSync(folder, { recursive: true, force: true });
-        run(root, 'npm', 'run', `build:${name}`, '--', ...output(folder));
+        npm(root, 'run', `build:${name}`, '--', ...output(folder));
         builds[name] = from;
         save();
     };
@@ -86,7 +87,7 @@ function buildThisCheckout() {
     for (const name of ['package.json', '.npmignore', 'README.md', 'types']) fs.cpSync(path.join(root, name), path.join(staged, name), { recursive: true });
     const from = hash(staged);
     if (read(installedFrom) === from) return;
-    run(staged, 'npm', 'pack', '--silent', '--pack-destination', work);
+    npm(staged, 'pack', '--silent', '--pack-destination', work);
     const { version } = JSON.parse(read(path.join(root, 'package.json')));
     install(path.join(work, `drayman-elements-${version}.tgz`), from);
 }

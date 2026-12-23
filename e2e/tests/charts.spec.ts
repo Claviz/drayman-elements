@@ -24,6 +24,200 @@ test('a chart shows its tooltips after another chart on the page is gone', async
     await expect(tooltip(page)).toHaveText(/Beta\s*3/);
 });
 
+// Beta's shape in charts that draw their shapes each in its own way; lines and areas have one tooltip for the whole chart.
+const betas = {
+    pie: 'path.arc >> nth=1', treeMap: '.cell >> nth=1', heatMap: '.cell >> nth=2', bubble: 'circle >> nth=1',
+    verticalBar: 'path.bar >> nth=1', horizontalBarStacked: 'path.bar >> nth=1', line: '.tooltip-area', areaStacked: '.tooltip-area',
+};
+for (const [type, beta] of Object.entries(betas)) {
+    test(`an open tooltip follows the data: ${type}`, async ({ page }) => {
+        await page.goto(`/chart-tooltip-follows?type=${type}`);
+        const place = page.locator(`.chart ${beta}`);
+        // Above the dots of a line, which have tooltips of their own.
+        await place.hover(beta === '.tooltip-area' ? { position: { x: (await place.boundingBox())!.width / 2, y: 3 } } : {});
+        await expect(tooltip(page)).toContainText('20');
+        await page.getByPlaceholder('Beta').fill('36');
+        // Before, it said 20 until the pointer left and came back.
+        await expect(tooltip(page)).toContainText('36');
+        await expect(tooltip(page)).not.toContainText('20');
+        const open = await tooltip(page).elementHandle();
+        await page.getByPlaceholder('Beta').fill('');
+        // Alpha or Gamma can take Beta's place under the pointer, with a tooltip of its own.
+        await expect.poll(() => open!.evaluate(x => x.isConnected), 'the tooltip is still open').toBe(false);
+    });
+}
+
+test('an open tooltip stays right above its bar when the bar grows', async ({ page }) => {
+    await page.goto('/chart-tooltip-follows?type=verticalBar');
+    const bar = page.locator('.chart path.bar').nth(1);
+    await bar.hover();
+    await expect(tooltip(page)).toContainText('20');
+    const height = (await bar.boundingBox())!.height;
+    await page.getByPlaceholder('Beta').fill('36');
+    await expect.poll(async () => (await bar.boundingBox())!.height).toBeGreaterThan(height * 1.5);
+    await expect.poll(async () => {
+        const [above, below] = [(await tooltip(page).boundingBox())!, (await bar.boundingBox())!];
+        return Math.abs(below.y - above.y - above.height - 10);
+    }).toBeLessThan(3);
+});
+
+test("a heat map's open tooltip stays with its cell when names come and go", async ({ page }) => {
+    await page.goto('/chart-tooltip-follows?type=heatMap');
+    // Each cell is a group with a shape in it.
+    const cells = page.locator('.chart .cell .cell');
+    // The rows get other heights: near its end, the pointer is then on another name's cell.
+    const alpha = cells.first();
+    await alpha.hover({ position: { x: 20, y: (await alpha.boundingBox())!.height - 3 } });
+    await expect(tooltip(page)).toHaveText(/North, Alpha\s*30/);
+    // What the tooltip says from now on: before, it said Delta's value for a moment, as Delta took the first cell's place.
+    await tooltip(page).evaluate(x => {
+        const said = (window as any).said = [] as string[];
+        new MutationObserver(() => said.push(x.textContent!)).observe(x, { childList: true, subtree: true, characterData: true });
+    });
+    await page.getByPlaceholder('More').fill('Delta');
+    await expect(cells).toHaveCount(8);
+    await page.mouse.move(5, 5);
+    await expect(tooltip(page)).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).said.filter((x: string) => !/Alpha/.test(x)))).toEqual([]);
+
+    await page.getByPlaceholder('More').fill('');
+    await expect(cells).toHaveCount(6);
+    const beta = cells.nth(1);
+    await expect(async () => {
+        await page.mouse.move(5, 5);
+        await beta.hover({ position: { x: 20, y: (await beta.boundingBox())!.height - 3 } });
+        await expect(tooltip(page)).toHaveText(/North, Beta\s*20/, { timeout: 1_000 });
+    }).toPass();
+    const open = await tooltip(page).elementHandle();
+    await page.getByPlaceholder('Beta').fill('0');
+    // Before, it stayed and gave Gamma's value.
+    await expect(cells).toHaveCount(4);
+    await expect.poll(() => open!.evaluate(x => x.isConnected), 'the tooltip is still open').toBe(false);
+});
+
+// Marks that stay where they are, or nearly, when Beta gets a little more: a pie of a grid, a radar's point, the dot on a line.
+for (const [type, beta] of [['pieGrid', '[ngx-charts-pie-grid-series] >> nth=1'], ['polarRadar', '.polar-charts-series circle >> nth=1'], ['line', '[ngx-charts-circle-series] circle >> nth=0']]) {
+    test(`an open tooltip doesn't close and open again when the data changes: ${type}`, async ({ page }) => {
+        await page.goto(`/chart-tooltip-follows?type=${type}`);
+        if (type === 'line') {
+            // The dots are there while the pointer is over the line's place.
+            const place = page.locator('.chart .tooltip-area');
+            await place.hover({ position: { x: (await place.boundingBox())!.width / 2, y: 3 } });
+        }
+        // Again until the chart has drawn itself.
+        await expect(async () => {
+            const { x, y, width, height } = (await page.locator(`.chart ${beta}`).boundingBox())!;
+            // A pie of a grid is a thin ring, Beta's part of it a little right of the top.
+            const [right, up] = type === 'pieGrid' ? [Math.sin(0.5) * 0.475, Math.cos(0.5) * 0.475] : [0, 0];
+            await page.mouse.move(x + width * (0.5 + right), y + height * (0.5 - up));
+            // South's point, one more than North's, lies over it on a radar.
+            await expect(tooltip(page)).toHaveText(/Beta\s*2[01]$/, { timeout: 1_000 });
+        }).toPass();
+        const open = await tooltip(page).elementHandle();
+        await page.getByPlaceholder('Beta').fill('20.1');
+        await expect(tooltip(page)).toHaveText(/Beta\s*2[01]\.1$/);
+        expect(await open!.evaluate(x => x.isConnected), 'the same tooltip').toBe(true);
+    });
+}
+
+test('an open tooltip with no room above or below its bar stays on one side when the data changes', async ({ page }) => {
+    await page.setViewportSize({ width: 600, height: 330 });
+    await page.goto('/chart-tooltip-follows?type=verticalBar&height=300px');
+    await page.locator('.chart path.bar').nth(2).hover();
+    await expect(tooltip(page)).toHaveText(/Gamma\s*40/);
+    // Where it is at each frame. Before, it changed sides at each one.
+    await tooltip(page).evaluate(x => {
+        const sides = (window as any).sides = new Set<string>();
+        const look = () => { sides.add(/position-\w+/.exec(x.className)![0]); requestAnimationFrame(look); };
+        look();
+    });
+    await page.getByPlaceholder('Beta').fill('21');
+    await expect(page.locator('.chart path.bar').nth(1)).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => [...(window as any).sides])).toHaveLength(1);
+});
+
+test("a bar that goes right after the pointer came to it doesn't open its tooltip", async ({ page }) => {
+    await page.goto('/chart-tooltip-follows?type=verticalBar');
+    const bars = page.locator('.chart path.bar');
+    await expect(bars).toHaveCount(3);
+    // At once, within the tenth of a second that a tooltip waits before it opens.
+    await page.locator('.chart drayman-ngx-charts').evaluate((chart: any) => {
+        const bar = chart.querySelectorAll('path.bar')[1];
+        for (let x = bar; x !== chart; x = x.parentElement) x.dispatchEvent(new MouseEvent('mouseenter'));
+        chart.results = chart.results.filter((x: any) => x.name !== 'Beta');
+    });
+    await expect(bars).toHaveCount(2);
+    await page.waitForTimeout(500);
+    // Before, it opened and nothing closed it.
+    await expect(tooltip(page)).toHaveCount(0);
+});
+
+test('a part picked on the timeline stays while the data has it, and goes with the data or the timeline', async ({ page }) => {
+    await page.goto('/chart-timeline');
+    const ticks = () => page.locator('g[ngx-charts-x-axis] text').allTextContents().then(all => all.map(x => x.trim()));
+    const picked = page.locator('.brush .selection');
+    const timeline = page.locator('.brush .overlay');
+    const pick = async () => {
+        const { x, y, width } = (await timeline.boundingBox())!;
+        await page.mouse.move(x + width * 0.5, y + 10);
+        await page.mouse.down();
+        await page.mouse.move(x + width * 0.75, y + 10, { steps: 5 });
+        await page.mouse.up();
+    };
+    await expect(timeline).toBeVisible();
+    const all = await ticks();
+    await pick();
+    await expect.poll(ticks).not.toEqual(all);
+    const part = await ticks();
+    const { x, width } = (await picked.boundingBox())!;
+
+    // Twice as many days: the same dates, on half the place.
+    await page.getByRole('button', { name: 'Until December' }).click();
+    await expect.poll(async () => (await picked.boundingBox())!.width / width).toBeCloseTo(0.5, 1);
+    expect((await picked.boundingBox())!.x).toBeLessThan(x);
+    expect(await ticks()).toEqual(part);
+
+    // Before, the chart stayed at the days in November.
+    await page.getByRole('button', { name: 'March' }).click();
+    await expect.poll(async () => (await ticks()).filter(x => !x.startsWith('Mar'))).toEqual([]);
+    await expect(picked).toBeHidden();
+
+    await pick();
+    await expect(picked).toBeVisible();
+    await page.getByRole('button', { name: 'No timeline' }).click();
+    await expect.poll(ticks).toEqual(all);
+});
+
+test('letting go of the part picked on the timeline shows new days too', async ({ page }) => {
+    await page.goto('/chart-timeline');
+    const last = () => page.locator('g[ngx-charts-x-axis] text').last().textContent();
+    const { x, y, width } = (await page.locator('.brush .overlay').boundingBox())!;
+    await page.mouse.move(x + width * 0.2, y + 10);
+    await page.mouse.down();
+    await page.mouse.move(x + width * 0.3, y + 10, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.locator('.brush .selection')).toBeVisible();
+    await page.mouse.click(x + width * 0.8, y + 10);
+    await expect(page.locator('.brush .selection')).toBeHidden();
+    await page.getByRole('button', { name: 'Until December' }).click();
+    // Before, the axis ended at 17 November, the last day at the time.
+    await expect.poll(last).toMatch(/Nov 29|Dec/);
+});
+
+test('a card that is still counting up when its number changes ends on the new one', async ({ page }) => {
+    await page.goto('/chart-tooltip-follows?type=numberCard');
+    const numbers = page.locator('.chart .value-text');
+    await expect(numbers).toHaveCount(3);
+    // At once, within the second that counting takes.
+    await page.locator('.chart drayman-ngx-charts').evaluate((chart: any) => {
+        chart.results = chart.results.map((x: any) => ({ ...x, value: x.value + 500 }));
+    });
+    // Longer than counting takes: before, 530 was there at first, then 30.
+    await page.waitForTimeout(1_500);
+    expect((await numbers.allTextContents()).map(x => x.trim())).toEqual(['530', '520', '540']);
+});
+
 test('a tooltip shows a name with HTML in it as text', async ({ page }) => {
     await page.goto('/chart-tooltip-html');
     for (const [mark, name] of [['.slices path.arc', 'Alpha'], ['.heat .cell', 'Mon']]) {
@@ -152,7 +346,7 @@ test('names that only some series have keep their order', async ({ page }) => {
     await expect.poll(rows).toEqual(['12/1/2026', '12/2/2026', '12/3/2026']);
 });
 
-test('a chart follows its class, its padding and what it lies on when they change', async ({ page }) => {
+test('a chart follows its class, its padding and what it lies on when they change, and is drawn once a closed tab opens', async ({ page }) => {
     await page.goto('/chart-follows');
     const size = async (box: string) => { const place = (await page.locator(`.${box} svg`).boundingBox())!; return [place.width, place.height]; };
     const fill = (box = 'card') => page.locator(`.${box} path.bar`).first().getAttribute('fill');
@@ -166,8 +360,12 @@ test('a chart follows its class, its padding and what it lies on when they chang
     expect(await fill('tab')).toBe('#193232');
     await page.getByRole('button', { name: 'Next' }).click();
     await expect(page.locator('.tab')).toBeHidden();
+    // One with its own size can be there for print only, which waits for nothing.
+    await expect(page.locator('.first-hidden')).toBeHidden();
+    expect(await page.locator('.first-hidden path.bar').count()).toBeGreaterThan(0);
     await page.getByRole('button', { name: 'Next' }).click();
     await expect.poll(() => fill('tab')).toBe('#E7E3D9');
+    await expect.poll(() => size('first-hidden')).toEqual([400, 200]);
 });
 
 test('a click on a name in the legend gives the component that name, and a double click there gives nothing', async ({ page }) => {

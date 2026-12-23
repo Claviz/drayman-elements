@@ -1,10 +1,16 @@
 import {
-  AreaChartComponent, AreaChartNormalizedComponent, AreaChartStackedComponent, BarHorizontal2DComponent, BarHorizontalNormalizedComponent,
-  BarHorizontalStackedComponent, BarVertical2DComponent, BarVerticalNormalizedComponent, BarVerticalStackedComponent, GaugeAxisComponent,
-  HeatMapComponent, LineChartComponent, PolarChartComponent,
+  AreaChartComponent, AreaChartNormalizedComponent, AreaChartStackedComponent, AreaComponent, BarComponent, BarHorizontal2DComponent,
+  BarHorizontalComponent, BarHorizontalNormalizedComponent, BarHorizontalStackedComponent, BarLabelComponent, BarVertical2DComponent, BarVerticalComponent,
+  BarVerticalNormalizedComponent, BarVerticalStackedComponent, BaseChartComponent, CardComponent, CardSeriesComponent, CountUpDirective, GaugeAxisComponent,
+  HeatCellSeriesComponent, HeatMapComponent, LineChartComponent, PieGridComponent, PolarChartComponent, PolarSeriesComponent, Timeline,
+  TooltipArea, TooltipDirective, XAxisTicksComponent, count, decimalChecker,
 } from '@swimlane/ngx-charts';
 
 // What ngx-charts itself gets wrong, corrected in its own methods. Importing this file is enough.
+
+// A chart was drawn again whenever the window's size changed, also a hidden one, whose texts have no size to make room for.
+// It follows the size of its own place instead (ngx-charts.component.ts, measure).
+BaseChartComponent.prototype['bindWindowResizeEvent'] = () => {};
 
 /** The order of the names in some results, where the data tells it better than the places the names have in it. */
 export const knownOrders = new WeakMap<any[], string[]>();
@@ -80,4 +86,226 @@ GaugeAxisComponent.prototype.getTicks = function() {
     tick.text = this.tickFormatting(Math.abs(value) < (max - min) * 1e-9 ? 0 : Number(value.toPrecision(15)));
   });
   return ticks;
+};
+
+// A tooltip was filled and placed once, when it opened. An open one now follows its mark when the data changes; one whose
+// mark is gone closes by itself. The marks take up to 750 ms to get to their new places.
+const marksMove = 800;
+(TooltipDirective.prototype as any).ngDoCheck = function() {
+  const tooltip = this.component?.instance;
+  if (!tooltip || tooltip.title === this.tooltipTitle && tooltip.context === this.tooltipContext) {
+    return;
+  }
+  tooltip.title = this.tooltipTitle;
+  tooltip.context = this.tooltipContext;
+  const until = performance.now() + marksMove;
+  cancelAnimationFrame(this.following);
+  const follow = () => {
+    if (this.component?.instance === tooltip) {
+      this.component.changeDetectorRef.detectChanges();
+      // Its side is chosen from the first one each time: from the last one, a tooltip with no room on either changes sides at each step.
+      tooltip.placement = this.tooltipPlacement;
+      tooltip.position();
+      if (performance.now() < until) {
+        this.following = requestAnimationFrame(follow);
+      }
+    }
+  };
+  this.following = requestAnimationFrame(follow);
+};
+
+// A mark that went away right after the pointer came to it still opened its tooltip, which nothing closed.
+const { ngOnDestroy } = TooltipDirective.prototype;
+TooltipDirective.prototype.ngOnDestroy = function() {
+  clearTimeout(this.timeout);
+  ngOnDestroy.call(this);
+};
+
+// Cells were told apart by a text they don't have, so by their place: with a name more or less, a cell and its tooltip
+// became another name's.
+HeatCellSeriesComponent.prototype.trackBy = (_, cell: any) => JSON.stringify([cell.series, cell.label]);
+
+/** The new items, each in the object that an item of its name had before: Angular then keeps what it drew for it. */
+function kept(before: any[] = [], after: any[]): any[] {
+  const old = [...before];
+  return after.map(item => {
+    const i = old.findIndex(x => String(x.name) === String(item.name));
+    return i < 0 ? item : Object.assign(old.splice(i, 1)[0], item);
+  });
+}
+
+// These drew every mark anew when the data changed, which closed its tooltip: a grid's pies, a radar's points, the dots on a line.
+const { getSeries } = PieGridComponent.prototype;
+PieGridComponent.prototype.getSeries = function() {
+  return kept(this.series, getSeries.call(this));
+};
+const { update: updatePolarSeries } = PolarSeriesComponent.prototype;
+PolarSeriesComponent.prototype.update = function() {
+  const before = this.circles;
+  updatePolarSeries.call(this);
+  this.circles = kept(before, this.circles.map(x => ({ ...x, name: x.label }) as any));
+};
+const chartsAlongAxis: any[] = [AreaChartComponent, AreaChartNormalizedComponent, AreaChartStackedComponent, LineChartComponent];
+for (const chart of chartsAlongAxis) {
+  const { cloneData } = chart.prototype;
+  chart.prototype.cloneData = function(data: any[]) {
+    return this.seriesDrawn = kept(this.seriesDrawn, cloneData.call(this, data));
+  };
+}
+
+// A number that counts up was written again only when the number changed, not for another text before it, such as the label
+// of a grid's pies.
+(CountUpDirective.prototype as any).ngDoCheck = function() {
+  if (this.prefixWritten !== undefined && this.prefixWritten !== this.countPrefix) {
+    this.start();
+  }
+  this.prefixWritten = this.countPrefix;
+};
+
+// An area had its gradient only after it was drawn, and nothing drew it again: one added to an open chart stayed black.
+const { loadAnimation } = AreaComponent.prototype;
+AreaComponent.prototype.loadAnimation = function() {
+  // All that update does but the area's shape, which starts flat.
+  this.updatePathEl = () => { };
+  this.update();
+  delete this.updatePathEl;
+  loadAnimation.call(this);
+};
+
+// A bar's corners were written in two ways, round and square, so a bar that went from above zero to below it moved through
+// shapes that aren't any, with an error for each. Now every corner is written in both ways, one of them without a size.
+const everyCorner = (path: string) => {
+  const parts = path.match(/[Mhvaz][^Mhvaz]*/g);
+  const corner = (square: string) => parts[0][0] === 'a' ? square + parts.shift() : parts.shift() + parts.shift() + 'a0,0 0 0 1 0,0';
+  return parts.shift() + parts.shift() + corner('h0v0') + parts.shift() + corner('v0h0') + parts.shift() + corner('h0v0') + parts.shift() + corner('v0h0') + 'z';
+};
+const { getPath, getStartingPath } = BarComponent.prototype;
+BarComponent.prototype.getPath = function() {
+  return everyCorner(getPath.call(this));
+};
+BarComponent.prototype.getStartingPath = function() {
+  return everyCorner(getStartingPath.call(this));
+};
+
+// Bars leave room for their labels, as much as the largest label the chart ever had. Now it is as much as those it has.
+const barLabels = new Set<any>();
+const { ngAfterViewInit } = BarLabelComponent.prototype;
+BarLabelComponent.prototype.ngAfterViewInit = function() {
+  barLabels.add(this);
+  ngAfterViewInit.call(this);
+};
+(BarLabelComponent.prototype as any).ngOnDestroy = function() {
+  barLabels.delete(this);
+};
+for (const [chart, room, side] of [
+  [BarVerticalComponent, 'dataLabelMaxHeight', 'height'], [BarVertical2DComponent, 'dataLabelMaxHeight', 'height'],
+  [BarVerticalStackedComponent, 'dataLabelMaxHeight', 'height'], [BarHorizontalComponent, 'dataLabelMaxWidth', 'width'],
+  [BarHorizontal2DComponent, 'dataLabelMaxWidth', 'width'], [BarHorizontalStackedComponent, 'dataLabelMaxWidth', 'width'],
+] as [any, string, 'height' | 'width'][]) {
+  const { ngOnChanges } = chart.prototype;
+  chart.prototype.ngOnChanges = function(changes: any) {
+    ngOnChanges.call(this, changes);
+    if (this.showDataLabel && (changes.results || changes.dataLabelFormatting)) {
+      // Once the new labels are drawn.
+      setTimeout(() => {
+        const sizes = [...barLabels].filter(x => this.chartElement.nativeElement.contains(x.element)).map(x => x.getSize());
+        const most = (negative: boolean) => Math.max(0, ...sizes.filter(x => x.negative === negative).map(x => x[side]));
+        this[room] = { negative: most(true), positive: most(false) };
+        this.update();
+      });
+    }
+  };
+}
+
+// A card's number got its size from the one it had, rounded down each time, so it became smaller than on a new card. So did
+// one or two cards left of several: numbers are made as long as most were when there were three or more.
+const { update: updateCards } = CardSeriesComponent.prototype;
+CardSeriesComponent.prototype.update = function() {
+  this.medianSize = undefined;
+  updateCards.call(this);
+};
+const { scaleText } = CardComponent.prototype;
+CardComponent.prototype.scaleText = function() {
+  const { style } = this.textEl.nativeElement;
+  this.textFontSize = 12;
+  style.fontSize = '12pt';
+  scaleText.call(this);
+  style.fontSize = `${this.textFontSize}pt`;
+};
+
+// A card that was still counting up to its number ended on it, whatever number had come after it.
+CardComponent.prototype.startCount = function() {
+  if (this.initialized || !this.animations) {
+    return;
+  }
+  this.initialized = true;
+  const last = this.data.value;
+  const written = (value: number) => (this.valueFormatting ?? (card => card.value.toLocaleString()))({ label: this.label, data: this.data, value });
+  count(0, last, decimalChecker(last), 1, ({ value, finished }) => this.zone.run(() => {
+    if (this.data.value === last) {
+      this.value = finished ? written(last) : this.paddedValue(written(value));
+      this.cd.markForCheck();
+    }
+  }));
+};
+
+// Names under an axis that were slanted for a while stayed too close to it once they were level again.
+const { update: updateXAxisTicks } = XAxisTicksComponent.prototype;
+XAxisTicksComponent.prototype.update = function() {
+  this.verticalSpacing = 20;
+  updateXAxisTicks.call(this);
+};
+
+// The part of the timeline that a person picked stayed the same place on it, and the chart stayed at the same dates or
+// numbers, whatever the data became. Now both keep what was picked while the data has it, and let go of it together.
+const has = (names: any[], picked: any[]) => +picked[0] >= Math.min(...names) && +picked[1] <= Math.max(...names);
+const { addBrush, updateBrush } = Timeline.prototype;
+const brushOf = (timeline: any) => timeline.element.querySelector('.brush').__brush;
+Timeline.prototype.addBrush = function() {
+  addBrush.call(this);
+  this.brush.on('brush end', () => {
+    this.picked = brushOf(this).selection?.map(([x]) => this.xScale.invert(x));
+    this.onDomainChange.emit(this.picked);
+  });
+};
+Timeline.prototype.updateBrush = function() {
+  if (this.picked) {
+    const brush = brushOf(this);
+    this.picked = has(this.xDomain, this.picked) ? this.picked : undefined;
+    brush.selection = this.picked?.map((x, i) => [this.xScale(x), brush.selection[i][1]]) ?? null;
+  }
+  updateBrush.call(this);
+};
+for (const chart of chartsAlongAxis) {
+  const { update, updateDomain } = chart.prototype;
+  chart.prototype.update = function() {
+    const names = [].concat(...(this.results ?? []).map(x => x.series.map(point => +point.name)));
+    if (this.filteredDomain && !(this.timeline && has(names, this.filteredDomain))) {
+      this.filteredDomain = undefined;
+    }
+    update.call(this);
+  };
+  chart.prototype.updateDomain = function(picked: any[] | undefined) {
+    updateDomain.call(this, picked ?? this.getXDomain());
+    this.filteredDomain = picked;
+  };
+}
+
+// Lines and areas have one tooltip for the point nearest to the pointer, looked up only when the pointer moves.
+(TooltipArea.prototype as any).ngDoCheck = function() {
+  if (this.results === this.resultsShown) {
+    return;
+  }
+  this.resultsShown = this.results;
+  if (!this.anchorOpacity) {
+    return;
+  }
+  const name = String(this.anchorValues[0]?.name);
+  const point = this.xSet.find(x => String(x) === name);
+  if (point === undefined) {
+    this.hideTooltip();
+    return;
+  }
+  this.anchorValues = this.getValues(point);
+  this.anchorPos = this.lastAnchorPos = Math.min(Math.max(0, this.xScale(point)), this.dims.width);
 };

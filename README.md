@@ -105,8 +105,10 @@ Then `npm run e2e`. It builds only the elements whose code, or that of an elemen
 - `npm run e2e -- tests/table.spec.ts` or `npm run e2e -- -g "sorts numbers"` runs some of them, and `npm --prefix e2e run report` opens the report of the last run, with a trace of each failed test.
 - `npm --prefix e2e start` opens the app without tests: `http://localhost:3034/table-sort` shows `e2e/src/components/table-sort.tsx`. A saved component is there after a reload, a changed element after the next `start`. Stop it before running tests: they start their own.
 - `npm --prefix e2e run typecheck` checks the test components against the elements' types, which running them doesn't.
-- `E2E_ELEMENTS=1.96.0 npm run e2e` tests a published version instead of this checkout, `E2E_ELEMENTS=<file>.tgz` a packed one.
+- `E2E_ELEMENTS=1.96.0 npm run e2e` tests a published version instead of this checkout, `E2E_ELEMENTS=<file>.tgz` a packed one. In PowerShell: `$env:E2E_ELEMENTS='1.96.0'; npm run e2e`, and `$env:E2E_ELEMENTS=$null` to test this checkout again.
 
 A change to an element comes with a test of what it changes: a component in `e2e/src/components/`, named after the element, and a test in `e2e/tests/<element>.spec.ts` that opens it and does what a person does. The test must fail on the last published version (`E2E_ELEMENTS`), or it doesn't catch what the change fixes. Any `drayman-*` element a component uses is built and tested with no further setup.
 
-GitHub runs the tests and the type check on every push to `main` and on every pull request (`.github/workflows/e2e.yml`).
+An open element changes too: other data, another type, an option added or taken away. `e2e/src/states/` holds groups of option sets for each element, and `e2e/tests/changed-while-open.spec.ts` changes it from each set to the others of its group and compares it with a new one, also after changes while it is hidden. It fails for an element without states and for an option that is in none of them; a new type goes into one too.
+
+GitHub runs the tests and the type check on every push to any branch and on every pull request, on Linux and Windows (`.github/workflows/e2e.yml`).

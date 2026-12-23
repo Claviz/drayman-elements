@@ -146,6 +146,8 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
   private legendHeight = 0;
   private resized: ResizeObserver;
   private dark = false;
+  // Got options while it was hidden: to be drawn again once it is shown.
+  private outdated = false;
 
   constructor(
     tooltipService: TooltipService,
@@ -191,10 +193,14 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
     return `${Math.floor((this.view?.[1] ?? this.size[1]) / 3)}px`;
   }
 
-  /** The type to draw now: none before the chart has a size, nor for the types that fail without data. */
+  /**
+   * The type to draw now: none before the chart has a size, nor for the types that fail without data. It comes from the
+   * chart, not from this.type: a page that changes both sets the type before the new data is made ready to draw.
+   */
   get drawn(): DraymanNgxChartType | null {
-    const failsEmpty = this.type === 'treeMap' || this.type === 'polarRadar';
-    return this.chart?.view && !(failsEmpty && !this.chart.results.length) ? this.type : null;
+    const { type, view, results } = this.chart ?? {} as DraymanNgxCharts;
+    const failsEmpty = type === 'treeMap' || type === 'polarRadar';
+    return view && !(failsEmpty && !results.length) ? type : null;
   }
 
   ngAfterViewInit() {
@@ -203,6 +209,9 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
   }
 
   ngAfterViewChecked() {
+    if (this.hidden) {
+      return;
+    }
     const legend = this.chart?.legendPosition === 'below' ? this.box.nativeElement.querySelector('.chart-legend') : null;
     const height = legend ? Math.ceil(legend.getBoundingClientRect().height) : 0;
     if (height !== this.legendHeight) {
@@ -215,10 +224,14 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
     this.resized?.disconnect();
   }
 
+  // In a closed tab, for example. Texts have no size there, so what is drawn then has no room for them.
+  private get hidden(): boolean {
+    return !this.box.nativeElement.getClientRects().length;
+  }
+
   private measure() {
     const box = this.box.nativeElement;
-    // Hidden, such as in a closed tab: the size is known once it is shown.
-    if (!box.getClientRects().length) {
+    if (this.hidden) {
       return;
     }
     const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(box);
@@ -226,7 +239,13 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
     const height = box.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom);
     if (width !== this.size[0] || height !== this.size[1]) {
       this.size = [width, height];
-      this.fit();
+      if (!this.outdated) {
+        this.fit();
+      }
+    }
+    if (this.outdated) {
+      this.ngOnChanges();
+      this.changes.detectChanges();
     }
     // Hidden, an element has no transition that tells of it.
     this.followBackground();
@@ -368,9 +387,10 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
     }
   }
 
-  private numberFormat(options: Intl.NumberFormatOptions): Intl.NumberFormat {
+  private numberFormat(options: Intl.NumberFormatOptions | null | undefined): Intl.NumberFormat {
     try {
-      return new Intl.NumberFormat(this.language, options);
+      // An option that a page takes away again is null, which Intl refuses.
+      return new Intl.NumberFormat(this.language, options ?? undefined);
     } catch (error) {
       // An option the browser doesn't know: the chart is still drawn, with numbers in their plain form.
       console.error(error);
@@ -437,6 +457,11 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
   }
 
   ngOnChanges() {
+    this.outdated = this.hidden;
+    // One with its own size is drawn all the same: it may be there for print only.
+    if (this.outdated && !this.view) {
+      return;
+    }
     this.dark = this.onDark();
     this.readLanguage();
     this.numbers = this.numberFormat(this.valueFormat);
@@ -473,7 +498,7 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
     const stepDigits = 2 - Math.floor(Math.log10((max - min) / (this.bigSegments ?? 10)));
     const gaugeTicks = this.numberFormat({ maximumFractionDigits: Math.min(Math.max(stepDigits, 0), 20) || 0 });
 
-    this.chart = {
+    const chart: DraymanNgxCharts = {
       type: this.type,
       results,
       view: this.view ?? this.fittedView(),
@@ -536,14 +561,16 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
       showAxis: this.showAxis ?? true,
       showText: this.showText ?? true,
       textValue: this.textValue,
-      margin: this.margin,
+      // What a gauge takes when it is new. It keeps its first margins, whatever becomes of its scale.
+      margin: this.margin ?? (this.showAxis ?? true ? [60, 100, 60, 100] : [10, 20, 10, 20]),
       startAngle: this.startAngle ?? -120,
       angleSpan: this.angleSpan ?? 240,
       timeline: this.timeline,
       autoScale: this.autoScale,
       rangeFillOpacity: this.rangeFillOpacity ?? 0.15,
       showRefLines: this.showRefLines ?? false,
-      referenceLines: this.referenceLines,
+      // Without a list the area between the last lines would stay.
+      referenceLines: this.referenceLines ?? [],
       showRefLabels: this.showRefLabels ?? true,
       baseValue: this.baseValue ?? 'auto',
       value: this.value ?? 0,
@@ -562,6 +589,11 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
       labelTrim: this.labelTrim ?? true,
       labelTrimSize: this.labelTrimSize ?? 10,
     };
+    // An option that a page takes away again is null. For ngx-charts only undefined is an option that isn't there.
+    for (const name of Object.keys(chart)) {
+      chart[name] = chart[name] ?? undefined;
+    }
+    this.chart = chart;
   }
 
   // A time axis: each tick says what is new there, a time, a day, a month or a year.

@@ -19,6 +19,9 @@ export const component: DraymanComponent = async ({ forceUpdate }) => {
                 <drayman-ngx-charts type="verticalBar" results={bars} />
             </div>
         </div>
+        <div style={{ display: tab === 2 ? 'block' : 'none' }}>
+            <div class="first-hidden" style={{ display: 'inline-block' }}><drayman-ngx-charts type="verticalBar" view={[400, 200]} results={bars} /></div>
+        </div>
         <button onClick={async () => { tab++; await forceUpdate(); }}>Next</button>
     </div>;
 };
