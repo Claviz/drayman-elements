@@ -39,7 +39,7 @@ export function workingTree() {
     }
 }
 
-// { tests: [{ test, line, code, tests, passed, slow, failed, fails, error, at }], github: [{ all, run, at }] }
+// { tests: [{ test, line, code, tests, passed, slow, failed, fails, error, at }], github: [{ all, tree, run, at }] }
 export const read = () => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { tests: [], github: [] };
 export function write(change) {
     const runs = read();
@@ -49,13 +49,57 @@ export function write(change) {
     fs.writeFileSync(file, JSON.stringify(runs, null, 1));
 }
 
+// The script's words without its comments, but with what TypeScript obeys in them, and the elements they name: elements.mjs
+// and a test look for these in the whole text.
+function withoutComments(ts, name, text) {
+    const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+    const words = [];
+    const read = node => {
+        if (ts.isJSDoc(node)) return;
+        const children = node.getChildren(file);
+        if (children.length) return children.forEach(read);
+        // In a page's text spaces count too.
+        if (ts.isJsxText(node)) return words.push(node.getFullText(file));
+        const before = text.slice(node.pos, node.getStart(file));
+        // A line break can end a statement.
+        const newLine = words.length > 0 && node !== file.endOfFileToken && before.includes('\n');
+        words.push([newLine, before.match(/@ts-\w+|\/\/\/ *<.*|<drayman-[\w-]+/g), node.getText(file)]);
+    };
+    read(file);
+    return JSON.stringify(words);
+}
+
+// GitHub's run of these files, or (same: false) of files that differ from them only in texts (*.md) and comments in scripts.
+export async function passedOnGitHub({ tree, all } = workingTree()) {
+    const { github } = read();
+    const same = github.find(x => x.all === all);
+    if (same) return { run: same.run, same: true };
+    if (!github.some(x => x.tree)) return;
+    const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+    const { default: ts } = await import('typescript');
+    const alike = github.findLast(x => {
+        let changes;
+        // Git throws a tree of no commit away after some weeks.
+        try { changes = git('diff-tree', '-r', '-z', '--name-status', '--no-renames', x.tree, tree).split('\0').filter(Boolean); } catch { return false; }
+        for (let i = 0; i < changes.length; i += 2) {
+            const [status, name] = [changes[i], changes[i + 1]];
+            if (name.endsWith('.md')) continue;
+            if (status !== 'M' || !/\.[cm]?[jt]sx?$/.test(name)) return false;
+            const [was, is] = [x.tree, tree].map(y => withoutComments(ts, name, git('show', `${y}:${name}`)));
+            if (was !== is) return false;
+        }
+        return true;
+    });
+    return alike && { run: alike.run, same: false };
+}
+
 // The elements' own code, and what was released before a commit's changes: the version its package.json names.
 export const isCode = x => /^(projects|types)\//.test(x);
 export const before = commit => JSON.parse(execFileSync('git', ['show', `${commit}:package.json`], { cwd: root, encoding: 'utf8' })).version;
 
-// How often a new or changed test has to pass before a release, how often of that as a slow computer (tests/fixtures.ts),
-// and the commands that show it.
-export const enough = { passed: 10, slow: 5 };
+// How often the new or changed test of this name has to pass before a release, how often of that as a slow computer
+// (tests/fixtures.ts), and the commands that show it. One that changes an element in a random order does so many times a run.
+export const enough = name => / changed in any order /.test(name) ? { passed: 5, slow: 2 } : { passed: 10, slow: 5 };
 export const commands = {
     again: (places, times) => `npm run e2e -- --trace off ${times > 1 ? `--repeat-each=${times} ` : ''}${places.join(' ')}`,
     before: (places, version) => `E2E_ELEMENTS=${version} npm run e2e -- --trace off ${places.join(' ')}`,

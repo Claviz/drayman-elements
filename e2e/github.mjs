@@ -1,10 +1,11 @@
 // `npm run e2e:github` tests this checkout on GitHub, on Linux and Windows, before anything is committed: it pushes the
 // files as they are now to a branch of their own, waits for the tests there and deletes the branch. The repository is
 // public, and GitHub keeps the commit: anyone with its address still sees it. So new files go along only once Git knows them
-// (git add -N <file>). Files that passed aren't tested again; texts (*.md) don't count. Needs the GitHub CLI (gh), signed in.
+// (git add -N <file>). Files that passed aren't tested again; texts (*.md) and comments in scripts don't count. Needs the
+// GitHub CLI (gh), signed in.
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { read, workingTree, write } from './record.mjs';
+import { passedOnGitHub, workingTree, write } from './record.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const run = (command, ...args) => execFileSync(command, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
@@ -18,9 +19,9 @@ if (unknown) {
     process.exit(1);
 }
 const { tree, all } = workingTree();
-const before = read().github.find(x => x.all === all);
+const before = await passedOnGitHub({ tree, all });
 if (before) {
-    console.log(`These files passed on GitHub: ${before.run}`);
+    console.log(`These files passed on GitHub${before.same ? '' : ', but for comments and texts'}: ${before.run}`);
     process.exit();
 }
 // As it is asked below: without gh, or signed out, it ends here and nothing is pushed.
@@ -46,7 +47,7 @@ try {
         if (silent > 15) throw new Error(`GitHub hasn't answered for five minutes: ${found.url}`);
     }
     for (const x of state.jobs) console.log(`${x.conclusion === 'success' ? '✓' : '×'} ${x.name}: ${Math.round((new Date(x.completedAt) - new Date(x.startedAt)) / 1000)} s`);
-    if (state.conclusion === 'success') write(({ github }) => github.push({ all, run: found.url, at: new Date().toISOString() }));
+    if (state.conclusion === 'success') write(({ github }) => github.push({ all, tree, run: found.url, at: new Date().toISOString() }));
     else {
         console.log(`The failed steps: gh run view ${found.databaseId} --log-failed`);
         process.exitCode = 1;
