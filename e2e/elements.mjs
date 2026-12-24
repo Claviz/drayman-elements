@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { installedFile, workingTree } from './record.mjs';
 
 const e2e = import.meta.dirname;
 const root = path.resolve(e2e, '..');
@@ -92,11 +93,26 @@ function buildThisCheckout() {
     install(path.join(work, `drayman-elements-${version}.tgz`), from);
 }
 
+// The tests' own packages: a version raised in e2e/package.json counts once it is installed.
+const { packages } = JSON.parse(read(path.join(e2e, 'package-lock.json')));
+const { packages: there } = JSON.parse(read(path.join(e2e, 'node_modules/.package-lock.json')) || '{"packages":{}}');
+const older = Object.keys(packages).filter(x => x && !packages[x].optional && !packages[x].peer && there[x]?.version !== packages[x].version);
+if (older.length) {
+    console.error(`${older[0].replace(/.*node_modules\//, '')} isn't installed as e2e/package-lock.json has it: run npm --prefix e2e ci.`);
+    process.exit(1);
+}
 const other = process.env.E2E_ELEMENTS;
+// Before the build: what is saved while it runs may not be in it.
+const { code } = workingTree();
 if (!other) buildThisCheckout();
 else if (other.endsWith('.tgz')) {
     // npm runs this script in e2e/, wherever it was called.
     const file = path.resolve(process.env.INIT_CWD ?? '', other);
     install(file, hash(file));
 } else install(`@drayman/elements@${other}`, other);
-console.log(`Testing @drayman/elements ${JSON.parse(read(path.join(installed, 'package.json'))).version} (${other ?? 'this checkout'})`);
+const { version } = JSON.parse(read(path.join(installed, 'package.json')));
+// A packed file can hold anything under a published version's number.
+const tested = !other ? code : other.endsWith('.tgz') ? `${version} from a file` : version;
+// Not when it's the same: a run during which this file is saved isn't noted (record.mjs).
+if (read(installedFile) !== tested) fs.writeFileSync(installedFile, tested);
+console.log(`Testing @drayman/elements ${version} (${other ?? 'this checkout'})`);

@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { expect, lateTimers, test } from './fixtures';
 
 // drayman-ngx-charts. Each test opens a component with a few charts (src/components/chart-*.tsx), each in a box of its
 // own to find it by, and reads them as a person sees them.
@@ -222,11 +222,7 @@ test('a card that is still counting up when its number changes ends on the new o
 });
 
 test('a card whose number changes twice in quick succession makes the last one as large as on a new card', async ({ page }) => {
-    // Short waits take longer, as on a busy computer.
-    await page.addInitScript(() => {
-        const { setTimeout } = window;
-        (window as any).setTimeout = (run: () => void, wait = 0, ...rest: any[]) => setTimeout(run, wait && wait < 50 ? wait + 60 : wait, ...rest);
-    });
+    await lateTimers(page);
     await page.goto('/chart-tooltip-follows?type=numberCard');
     const heights = () => page.locator('.chart .value-text').evaluateAll(all => all.map(x => Math.round(x.getBoundingClientRect().height)));
     await expect(page.locator('.chart .value-text')).toHaveText(['30', '20', '40']);

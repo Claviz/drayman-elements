@@ -7,7 +7,7 @@ const points = [{ name: 'North', series: [{ name: 'One', x: 1, y: 5, r: 3 }, { n
 const days = [{ name: 'Visits', series: [1, 2, 9].map(day => ({ name: new Date(Date.UTC(2026, 11, day)), value: day * 3 })) }];
 const axes = { xAxis: true, yAxis: true };
 
-const types = {
+export const chartTypes = {
     ...Object.fromEntries(['pie', 'advancedPie', 'pieGrid', 'verticalBar', 'horizontalBar', 'numberCard', 'gauge', 'treeMap']
         .map(type => [type, { type, results: single }])),
     ...Object.fromEntries(['verticalBarGrouped', 'horizontalBarGrouped', 'verticalBarStacked', 'horizontalBarStacked', 'verticalBarNormalized',
@@ -18,7 +18,7 @@ const types = {
 };
 
 const still = Object.fromEntries(Object.entries({
-    ...types,
+    ...chartTypes,
     'bars without data': { type: 'verticalBar', results: [], ...axes, showXAxisLabel: true, xAxisLabel: 'Region' },
     'horizontal bars without data': { type: 'horizontalBar', results: [], ...axes, showYAxisLabel: true, yAxisLabel: 'Region' },
     'bars with a legend, labels and amounts': {

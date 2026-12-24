@@ -6,3 +6,5 @@
 /src/components/index.d.ts
 /playwright-report
 /test-results
+# What each test has shown (record.mjs)
+/.runs.json

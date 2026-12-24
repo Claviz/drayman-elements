@@ -13,8 +13,9 @@ export const component: DraymanComponent<{ length?: string; options?: string }> 
     const { nodes, links } = chain(20);
     const options = JSON.parse(props.options ?? '{}');
     const onNodeClick = async () => { times += 100; await forceUpdate(); };
+    const again = async () => { times++; await forceUpdate(); };
     return () => <div>
-        <button onClick={async () => { times++; await forceUpdate(); }}>Again</button>
+        <button onClick={again} onKeyDown={again}>Again</button>
         <button onClick={async () => { length++; await forceUpdate(); }}>Add</button>
         <button onClick={async () => { highlight = highlight ? undefined : { nodes: [`s${length - 2}`, `s${length - 1}`] }; await forceUpdate(); }}>Highlight</button>
         <button onClick={async () => { width += 200; await forceUpdate(); }}>Wider</button>

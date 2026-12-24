@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, test } from './fixtures';
+import { expect, lateTimers, test, withoutClick } from './fixtures';
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -284,7 +284,9 @@ test('the wheel zooms around the pointer', async ({ page }) => {
     const before = await box(node(page, 'Step 3'));
     await page.mouse.move(before.x + 5, before.y + 5);
     await page.mouse.wheel(0, -200);
-    await expect.poll(async () => (await box(node(page, 'Step 3'))).width / before.width).toBeCloseTo(Math.exp(0.4), 1);
+    // On a screen at 125% the wheel's 200 are 160 of the page's.
+    const wheel = 200 / await page.evaluate(() => devicePixelRatio);
+    await expect.poll(async () => (await box(node(page, 'Step 3'))).width / before.width).toBeCloseTo(Math.exp(wheel * 0.002), 1);
     const after = await box(node(page, 'Step 3'));
     expect(Math.abs((before.x + 5 - after.x) / after.width - 5 / before.width)).toBeLessThan(0.01);
 });
@@ -540,11 +542,11 @@ test('a graph that is emptied while the pointer is down is no trouble, and anoth
         await page.mouse.move(from.x, from.y);
         await page.mouse.down();
         await page.mouse.move(from.x + 30, from.y + 30);
-        await page.getByRole('button', { name: 'Next' }).press('Enter');
+        await withoutClick(page, 'Next');
         await expect(page.locator('.node')).toHaveCount(0);
         await page.mouse.move(from.x + 60, from.y + 60);
         await page.mouse.up();
-        await page.getByRole('button', { name: 'Next' }).press('Enter');
+        await withoutClick(page, 'Next');
         await expect(page.locator('.node')).toHaveCount(3);
         expect(await box(exact(page, 'Step 1'))).toEqual(before);
         await steps(page, { ...chain(3), showMiniMap: true }, { nodes: [], links: [], showMiniMap: true }, other);
@@ -1141,11 +1143,11 @@ test('a tooltip closes when its node goes away under the pointer', async ({ page
     await steps(page, tipped(3), tipped(3, { flow: true }), tipped(3, { orientation: 'TB' }));
     // Drawn again in the same place, it stays.
     await open();
-    await page.getByRole('button', { name: 'Next' }).press('Enter');
+    await withoutClick(page, 'Next');
     await expect(page.locator('.flow')).toHaveCount(2);
     await expect(tooltip).toHaveText('About Step 2');
     // Moved by its data, by the wheel, and with the graph.
-    await page.getByRole('button', { name: 'Next' }).press('Enter');
+    await withoutClick(page, 'Next');
     await expect(tooltip).toHaveCount(0);
     await open();
     await page.mouse.wheel(0, -200);
@@ -1154,7 +1156,7 @@ test('a tooltip closes when its node goes away under the pointer', async ({ page
     await steps(page, tipped(3), tipped(3, { rankPadding: 100 }));
     await drag(page, { x: 30, y: 60 }, 0, 40);
     await open();
-    await page.getByRole('button', { name: 'Next' }).press('Enter');
+    await withoutClick(page, 'Next');
     await expect(tooltip).toHaveCount(0);
     for (const draggingEnabled of [false, true]) {
         await steps(page, tipped(3, { draggingEnabled }));
@@ -1171,8 +1173,7 @@ test('an open tooltip follows its node', async ({ page }) => {
     await node(page, 'Step 2').hover();
     const tooltip = page.locator('.mat-tooltip');
     await expect(tooltip).toHaveText('Step 2 is waiting, 0');
-    // From the keyboard: the pointer stays on the node.
-    await page.getByRole('button', { name: 'Again' }).press('Enter');
+    await withoutClick(page, 'Again');
     await expect(tooltip).toHaveText('Step 2 is waiting, 1');
     expect(middle(await box(tooltip)).x).toBeCloseTo(middle(await box(node(page, 'Step 2'))).x, -1);
 });
@@ -1225,4 +1226,15 @@ test('a graph on a scaled display is the same size and its labels fit', async ({
     const usualRects = await boxes(usual.locator('.node rect'));
     expect(rects.filter((x, i) => Math.abs(x.width - usualRects[i].width) > 1 || Math.abs(x.height - usualRects[i].height) > 1)).toEqual([]);
     await context.close();
+});
+
+test('a graph that leaves the page writes nothing in the console', async ({ page }) => {
+    test.fail(true, 'src/states/known.ts');
+    // The page is drawn again before the graph is cleaned up.
+    await lateTimers(page);
+    await page.goto('/graph-leaves');
+    await expect(node(page, 'Orders')).toBeVisible();
+    await click(page, 'Close');
+    await expect(page.getByText('Closed')).toBeVisible();
+    await page.waitForTimeout(200);
 });

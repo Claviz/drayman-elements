@@ -7,10 +7,13 @@ export default defineConfig({
     testDir: './tests',
     // The components of one page share nothing with those of another, so tests run side by side on one server.
     fullyParallel: true,
+    workers: ci ? '100%' : undefined,
     forbidOnly: ci,
     retries: ci ? 2 : 0,
+    // The retries show whether a test fails always or now and then; the run fails either way.
+    failOnFlakyTests: ci,
     expect: { timeout: 10_000 },
-    reporter: ci ? [['list'], ['github'], ['html', { open: 'never' }]] : [['list'], ['html', { open: 'never' }]],
+    reporter: ci ? [['list'], ['github'], ['html', { open: 'never' }]] : [['list'], ['html', { open: 'never' }], ['./record.mjs']],
     use: {
         ...devices['Desktop Chrome'],
         viewport: { width: 1250, height: 825 },

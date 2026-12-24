@@ -33,7 +33,7 @@ jobs:
       - run: npm ci
         working-directory: e2e
 
-      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npx playwright install --only-shell chromium
         working-directory: e2e
 
       - run: npm run e2e

@@ -39,7 +39,8 @@
     "build:menu": "ng build menu --configuration production --single-bundle --output-hashing=none",
     "build:year-calendar": "ng build year-calendar --configuration production --single-bundle --output-hashing=none",
     "create-element": "./element-generator/create.sh",
-    "e2e": "npm --prefix e2e test --"
+    "e2e": "npm --prefix e2e test --",
+    "e2e:github": "node e2e/github.mjs"
   },
   "drayman": {
     "elements": {

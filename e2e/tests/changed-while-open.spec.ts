@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { states } from '../src/states';
-import { expect, test } from './fixtures';
+import { graphLeaving } from '../src/states/known';
+import { expect, test, withoutClick } from './fixtures';
+import { difference, seen } from './seen';
 
 // An element that is changed while it is open, or in a closed tab, has to end up the same as a new one with the same options.
 
@@ -31,34 +33,101 @@ for (const [element, all] of Object.entries(states)) {
     });
 }
 
-type Mark = { is: string; at: number[] };
+// Other options each time, mixed from the element's states. An even seed is a slow computer whose screen is at 125%: the
+// element's script and short waits come late, and options change again before the last ones are drawn. A failure names its
+// seed: E2E_SEEDS=7 runs that one again, and E2E_SEEDS=1-20 a longer series.
+const [first, last = first] = (process.env.E2E_SEEDS ?? '1-2').split('-').map(Number);
+for (const element of Object.keys(states)) test.describe(() => {
+    if (element === 'drayman-ngx-graph') test.use({ expectedPageProblems: [[graphLeaving], { scope: 'test' }] });
 
-// What a person sees in each box, by the box's title: every shape and text, its colours and its place in the box.
-const seen = (boxes: Locator) => boxes.evaluateAll(all => Object.fromEntries(all.map(box => {
-    const { x: left, y: top } = box.getBoundingClientRect();
-    const marks: Mark[] = [];
-    const add = ({ x, y, width, height }: DOMRect, ...is: (string | null)[]) => marks.push({ is: is.join(' | '), at: [x - left, y - top, width, height].map(Math.round) });
-    const nodes = document.createTreeWalker(box, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-    for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
-        const element = node instanceof Element ? node : node.parentElement!;
-        if (element.closest('defs') || !element.getClientRects().length || !element.checkVisibility({ opacityProperty: true })) continue;
-        const { color, fill, stroke, opacity, backgroundColor } = getComputedStyle(element);
-        if (node instanceof Text && node.data.trim()) {
-            const range = document.createRange();
-            range.selectNodeContents(node);
-            add(range.getBoundingClientRect(), 'text', node.data.trim(), element instanceof SVGElement ? fill : color);
-        } else if (node instanceof SVGGeometryElement) {
-            // A gradient's id is made up for each shape.
-            add(node.getBoundingClientRect(), node.tagName, node.getAttribute('d'), fill.replace(/url\(.*?\)/, 'gradient'), stroke, opacity);
-        } else if (node instanceof HTMLElement && backgroundColor !== 'rgba(0, 0, 0, 0)') {
-            add(node.getBoundingClientRect(), node.tagName, backgroundColor);
+    for (let seed = first; seed <= last; seed++) test.describe(() => {
+        if (seed % 2 === 0) test.use({ slow: true });
+
+        test(`${element} changed in any order is the same as a new one: seed ${seed}${seed % 2 === 0 ? ', a slow computer' : ''}`, async ({ page, slow }) => {
+            test.setTimeout(60_000);
+            await page.goto(`/changed-in-any-order?element=${element}&seed=${seed}${slow ? '' : '&still=true'}`);
+            const change = page.getByRole('button', { name: 'Change' });
+            const shown = async () => JSON.parse(await page.locator('script[type="application/json"]').last().textContent() ?? '[]');
+            await expect(page.locator('.step')).toHaveText('0');
+            // With their animations charts take a second to be drawn, without them there is time for more changes.
+            const [changes, clicks] = slow ? [8, 2] : [24, 1];
+            for (let step = clicks, before = await shown(); step <= changes * clicks; step += clicks) {
+                for (let i = 0; i < clicks; i++) await change.click();
+                await expect(page.locator('.step')).toHaveText(String(step));
+                const options = await shown();
+                // Until the late waits are over, what is drawn can be right for a moment.
+                if (slow) await page.waitForTimeout(150);
+                await expect(async () => {
+                    const [fresh, changed] = [await seen(page.locator('.new')), await seen(page.locator('.changed'))];
+                    expect([Object.keys(fresh).length, Object.keys(changed).length], 'New and changed boxes').toEqual([options.length, options.length]);
+                    expect(options.filter((x: any, i: number) => !fresh[i].length && (x.nodes ?? x.results ?? [x.value]).length), 'New ones with data that show nothing').toEqual([]);
+                    const wrong = Object.keys(fresh).flatMap(i => difference(fresh[i], changed[i]).map(x => `${JSON.stringify(before[+i])} to ${JSON.stringify(options[+i])}: ${x}`));
+                    expect(wrong, `Seed ${seed}, change ${step}: the first shape or text that differs`).toEqual([]);
+                }).toPass({ timeout: 5_000, intervals: [50, 100, 200] });
+                before = options;
+            }
+        });
+    });
+
+    // A pointer that rests on an element while it changes is told nothing, or what a new one tells at that place. So is one that
+    // comes back, and once it is gone, nothing of it is left. Not on a graph: nearly every change moves its nodes away from the
+    // pointer, so graph.spec.ts has tests for its tooltips.
+    if (element !== 'drayman-ngx-graph') test(`${element} changed under a resting pointer tells it nothing old: seed ${first}`, async ({ page }) => {
+        test.setTimeout(60_000);
+        await page.goto(`/changed-in-any-order?element=${element}&seed=${first}&still=true`);
+        const boxes = page.locator('.changed');
+        // Tooltips are beside the page's own element.
+        const told = () => page.evaluate(() => [...document.body.children].filter(x => !x.querySelector('.changed') && x.checkVisibility()).map(x => (x as HTMLElement).innerText.trim()).filter(Boolean).join());
+        const tooltip = async (box: Locator, at: { x: number; y: number }, wait: number) => {
+            await box.evaluate(x => x.scrollIntoView({ block: 'center' }));
+            const { x, y } = (await box.boundingBox())!;
+            await page.mouse.move(x + at.x, y + at.y);
+            // It opens after a moment.
+            for (const end = Date.now() + wait; Date.now() < end && !await told();) await page.waitForTimeout(50);
+            return told();
+        };
+        const leave = async () => {
+            await page.mouse.move(1, 1);
+            await expect.poll(told, 'What a pointer that is gone is told').toBe('');
+        };
+        await expect(page.locator('.step')).toHaveText('0');
+        await expect.poll(async () => Object.values(await seen(boxes)).filter(x => x.length).length).toBeGreaterThan(4);
+        // Now, because it scrolls to the button.
+        await page.getByRole('button', { name: 'Change' }).focus();
+        let step = 0;
+        let opened = 0;
+        for (let i = 0; step < 24 && opened < 5; i = (i + 1) % 8) {
+            // On its largest shape that is no background, once in each box.
+            const at = await boxes.nth(i).evaluate(box => {
+                const { x: left, y: top, width: w, height: h } = box.getBoundingClientRect();
+                const shapes = [...box.querySelectorAll('path, rect, circle')].filter(x => getComputedStyle(x).fill !== 'none').map(x => x.getBoundingClientRect()).filter(x => x.width > 6 && x.height > 6);
+                const { x, y, width, height } = shapes.sort((a, b) => b.width * b.height - a.width * a.height)[shapes.length > 1 ? 1 : 0] ?? { x: left, y: top, width: w, height: h };
+                return { x: x - left + width / 2, y: y - top + height / 2 };
+            });
+            const before = await tooltip(boxes.nth(i), at, 300);
+            await withoutClick(page, 'Change');
+            await expect(page.locator('.step')).toHaveText(String(++step));
+            // They are drawn in the next frame.
+            await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+            if (!before) continue;
+            opened++;
+            // A tooltip whose place is gone takes half a second to close.
+            await page.waitForTimeout(1_000);
+            const resting = await told();
+            await leave();
+            const right = await tooltip(page.locator('.new').nth(i), at, 1_000);
+            await leave();
+            const back = await tooltip(boxes.nth(i), at, 1_000);
+            await leave();
+            expect({ resting, back }, `Seed ${first}, change ${step}, box ${i}, which said "${before}"`).toEqual({ resting: resting && right, back: right });
+            await expect(async () => {
+                const [fresh, changed] = [await seen(page.locator('.new')), await seen(boxes)];
+                expect(difference(fresh[i], changed[i], 1), `Seed ${first}, change ${step}, box ${i}: what is left of the pointer`).toEqual([]);
+            }).toPass({ timeout: 5_000, intervals: [50, 100, 200] });
         }
-    }
-    return [box.getAttribute('title')!, marks];
-})));
-
-// Places are rounded here and by the browser.
-const same = (a: Mark | undefined, b: Mark | undefined) => a?.is === b?.is && !!a?.at.every((x, i) => Math.abs(x - b!.at[i]) <= 1);
+        expect(opened, 'Tooltips that were open while the element changed').toBeGreaterThan(2);
+    });
+});
 
 for (const [element, group, all] of Object.entries(states).flatMap(([element, groups]) => Object.entries(groups).map(([group, all]) => [element, group, all] as const))) {
     const names = Object.keys(all);
@@ -79,9 +148,7 @@ for (const [element, group, all] of Object.entries(states).flatMap(([element, gr
     const expectSame = (page: Page, steps: number) => expect(async () => {
         const [fresh, changed] = [await seen(page.locator('.new')), await seen(page.locator('.changed'))];
         const wrong = names.flatMap((name, i) => {
-            const [a, b] = [fresh[name], changed[name]];
-            const at = Array.from({ length: Math.max(a.length, b.length) }).findIndex((_, i) => !same(a[i], b[i]));
-            return at < 0 ? [] : { from: before(i, steps), to: name, new: a[at] ?? 'nothing', changed: b[at] ?? 'nothing' };
+            return difference(fresh[name], changed[name]).map(x => `"${before(i, steps)}" to "${name}": ${x}`);
         });
         expect(wrong, 'The first shape or text that differs').toEqual([]);
     }).toPass({ timeout: 5_000 });

@@ -7,11 +7,12 @@ const chained = (length: number) => ({
 export const component: DraymanComponent<{ steps: string }> = async ({ props, forceUpdate }) => {
     const steps = JSON.parse(props.steps);
     let at = 0;
+    const next = async () => { at++; await forceUpdate(); };
     return () => {
         const { place, chain, ...options } = steps[at];
         return <div>
             <input className="field" />
-            <button onClick={async () => { at++; await forceUpdate(); }}>Next</button>
+            <button onClick={next} onKeyDown={next}>Next</button>
             <div className="frame" style={{ width: '600px', height: '300px', ...place }}><drayman-ngx-graph {...(chain ? chained(chain) : {})} {...options} /></div>
         </div>;
     };

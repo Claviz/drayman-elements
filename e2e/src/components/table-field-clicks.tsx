@@ -21,7 +21,8 @@ export const component: DraymanComponent = async ({ forceUpdate }) => {
     return () => <div style={{ height: '350px' }}>
         {/* Where a date field opens its calendar: Claviz's page has it. */}
         <div class="drayman-elements-container"></div>
-        <div class="said">{said.join(', ')}</div>
+        {/* A height of its own: a table that moves while a field is pressed gets the click instead of the field. */}
+        <div class="said" style={{ height: '20px' }}>{said.join(', ')}</div>
         <drayman-table disableToolbar columns={columns} data={[row]} onCellClick={say} onCellValueChange={say} />
     </div>;
 };
