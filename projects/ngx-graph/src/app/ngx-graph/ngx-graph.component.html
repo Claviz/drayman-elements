@@ -1,35 +1,50 @@
-<div style="width: 100%; height: 100%" (resized)="onResized($event)">
-  <ngx-graph *ngIf="nodes?.length" [showMiniMap]="showMiniMap" [draggingEnabled]="draggingEnabled" [links]="safeLinks"
-    [nodes]="nodes" [layout]="viewportLayout"
-    [autoCenter]="preserveView ? false : autoCenter" [autoZoom]="preserveView ? false : autoZoom">
-    <ng-template #defsTemplate>
-      <svg:marker id="arrow" viewBox="0 -5 10 10" refX="8" refY="0" markerWidth="4" markerHeight="4" orient="auto">
-        <svg:path d="M0,-5L10,0L0,5" class="arrow-head" />
-      </svg:marker>
-    </ng-template>
-    <ng-template #nodeTemplate let-node>
-      <svg:g class="node" [matTooltip]="node.data.tooltip"
-        (click)="onNodeClick ? onNodeClick({ nodeId: node.id }) : null" style="cursor: pointer;">
-        <svg:rect [attr.width]="node.dimension.width" [attr.height]="node.dimension.height"
-          [attr.fill]="node.data.customColor || node.data.color" rx="4px" />
-        <svg:text [innerHTML]="getSanitizedString(node.label)" alignment-baseline="central" [attr.x]="10"
-          [attr.y]="node.dimension.height / 2">
-        </svg:text>
-      </svg:g>
-    </ng-template>
-    <ng-template #linkTemplate let-link>
-      <svg:g class="edge"
-        (click)="onLinkClick ? onLinkClick({ sourceNodeId: link.source, targetNodeId: link.target, id: link.originalId }) : null"
-        style="cursor: pointer;">
-        <svg:path class="line" stroke-width="2" marker-end="url(#arrow)">
-        </svg:path>
-        <svg:text class="edge-label" text-anchor="middle">
-          <textPath class="text-path" [attr.href]="'#' + link.id" [style.dominant-baseline]="link.dominantBaseline"
-            startOffset="50%">
-            {{link.label}}
-          </textPath>
-        </svg:text>
-      </svg:g>
-    </ng-template>
-  </ngx-graph>
+<div class="default-size"></div>
+<div #place class="place">
+  <i #probe hidden></i>
+  <svg #canvas class="canvas">
+    <defs>
+      <marker [attr.id]="prefix + '-arrow'" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8"
+        markerUnits="userSpaceOnUse" orient="auto">
+        <path d="M0,0L10,5L0,10Z" fill="currentColor" />
+      </marker>
+      <clipPath [attr.id]="prefix + '-labels'">
+        <path [attr.d]="labelHoles" clip-rule="evenodd" />
+      </clipPath>
+    </defs>
+    <g #scene>
+      <g *ngFor="let group of drawnGroups; trackBy: byKey" class="group" [class.faded]="group.faded" [attr.data-group]="group.key"
+        [attr.transform]="'translate(' + group.box.x + ' ' + group.box.y + ')'">
+        <rect [attr.width]="group.box.width" [attr.height]="group.box.height" rx="14" [class.own-colour]="group.fill"
+          [attr.fill]="group.fill || 'currentColor'" />
+        <text class="group-name" [attr.x]="groupPadding" [attr.y]="groupNameHeight / 2">{{group.name}}</text>
+      </g>
+      <g [attr.clip-path]="labelHoles ? 'url(#' + prefix + '-labels)' : null">
+        <g *ngFor="let link of drawnLinks; trackBy: byKey" class="link" [class.clickable]="onLinkClick"
+          [class.lit]="link.lit" [class.faded]="link.faded" (click)="clickLink(link)">
+          <path class="line" [attr.d]="link.path" [attr.marker-end]="'url(#' + prefix + '-arrow)'" />
+          <path class="reach" [attr.d]="link.path" />
+          <circle *ngIf="link.flows && link.path" class="flow" r="4">
+            <animateMotion [attr.path]="link.path" [attr.dur]="link.seconds + 's'" repeatCount="indefinite" />
+          </circle>
+        </g>
+      </g>
+      <ng-container *ngFor="let link of drawnLinks; trackBy: byKey">
+        <text *ngIf="link.label" class="link-label" [class.clickable]="onLinkClick" [class.faded]="link.faded"
+          [attr.x]="link.at.x" [attr.y]="link.at.y" (click)="clickLink(link)">{{link.label}}</text>
+      </ng-container>
+      <g *ngFor="let node of drawnNodes; trackBy: byKey" class="node" [attr.data-node]="node.key"
+        [class.clickable]="onNodeClick" [class.faded]="node.faded" [matTooltip]="node.tooltip"
+        [attr.transform]="'translate(' + node.box.x + ' ' + node.box.y + ')'" (click)="clickNode(node)">
+        <rect [attr.width]="node.box.width" [attr.height]="node.box.height" rx="8" [attr.fill]="node.fill" />
+        <text class="node-label" [style.fill]="node.ink" [style.font-size.px]="labelFontSize"><tspan *ngFor="let line of node.lines; let i = index; trackBy: byPlace" [attr.x]="node.box.width / 2" [attr.y]="node.box.height / 2 + (i - (node.lines.length - 1) / 2) * lineHeight"><tspan *ngFor="let run of line; trackBy: byPlace" [style.fill]="run.fill" [attr.font-weight]="run.weight" [attr.font-style]="run.style">{{run.text}}</tspan></tspan></text>
+      </g>
+    </g>
+    <svg *ngIf="miniMap" class="mini-map" x="100%" [style.transform]="'translate(' + (-miniMap.width - 8) + 'px, 8px)'"
+      [attr.width]="miniMap.width" [attr.height]="miniMap.height" [attr.viewBox]="miniMap.area.x + ' ' + miniMap.area.y + ' ' + miniMap.area.width + ' ' + miniMap.area.height">
+      <rect class="mini-map-back" [attr.x]="miniMap.area.x" [attr.y]="miniMap.area.y"
+        [attr.width]="miniMap.area.width" [attr.height]="miniMap.area.height" />
+      <path class="mini-map-nodes" [attr.d]="miniMap.nodes" />
+      <rect #shown class="mini-map-shown" />
+    </svg>
+  </svg>
 </div>

@@ -1953,6 +1953,9 @@
             "styles": [
               "projects/ngx-graph/src/styles.scss"
             ],
+            "allowedCommonJsDependencies": [
+              "dagre"
+            ],
             "scripts": []
           },
           "configurations": {

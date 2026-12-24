@@ -7,7 +7,6 @@ export const component: DraymanComponent = async ({ forceUpdate }) => {
     return () => <div>
         <button onClick={async () => { changed = true; await forceUpdate(); }}>Change</button>
         <div class="sized">
-            {/* @ts-expect-error Every Drayman element takes className, but the types don't have it yet. */}
             <drayman-ngx-charts className={changed ? 'after' : 'before'} type="verticalBar" view={[400, 200]} results={bars} />
         </div>
         <div class="padded" style={{ width: '420px' }}><drayman-ngx-charts type="verticalBar" style={{ padding: '10px' }} results={bars} /></div>

@@ -27,6 +27,7 @@ import { DraymanSlider } from '../dist/types/slider/src/app/models/slider-option
 declare global {
     interface DraymanElementsProps {
         style?: CSS;
+        className?: string;
         ref?: string;
     }
     /**
@@ -613,58 +614,36 @@ declare global {
     /**
      * # <drayman-ngx-graph \/>
      *
-     * Graph powered by [ngx-charts](https://github.com/swimlane/ngx-graph) library.
+     * Graph of nodes and the links between them, laid out by [dagre](https://github.com/dagrejs/dagre). It fills its parent, or takes
+     * 300px where nothing gives it a height.
      *
      * ## Example of usage
      *
-     * ### Simple graph
-     *
-     * ![](media://drayman-ngx-graph.gif)
+     * ### Groups and a highlighted path
      *
      * ```typescript
      * export const component: DraymanComponent = async ({ forceUpdate }) => {
-     *
-     *     const links = [{
-     *         id: 'a',
-     *         source: 'first',
-     *         target: 'second',
-     *         label: 'is parent of'
-     *     }, {
-     *         id: 'b',
-     *         source: 'first',
-     *         target: 'third',
-     *         label: 'custom label'
-     *     }];
+     *     let shown = false;
      *
      *     return () => (
-     *         <div style={{ height: '300px', width: '300px' }}>
-     *             <button
-     *                 onClick={async () => {
-     *                     links.push({
-     *                         id: `new-link-${links.length}`,
-     *                         source: 'first',
-     *                         target: 'third',
-     *                         label: 'new link'
-     *                     })
-     *                     await forceUpdate();
-     *                 }}
-     *             >Add link</button>
+     *         <div>
+     *             <button onClick={async () => { shown = !shown; await forceUpdate(); }}>Where orders go</button>
      *             <drayman-ngx-graph
-     *                 showMiniMap
-     *                 links={links}
-     *                 nodes={[{
-     *                     id: 'first',
-     *                     label: 'A'
-     *                 }, {
-     *                     id: 'second',
-     *                     label: 'B'
-     *                 }, {
-     *                     id: 'third',
-     *                     label: 'C',
-     *                     data: {
-     *                         customColor: 'orange'
-     *                     }
-     *                 }]}
+     *                 style={{ height: '300px' }}
+     *                 nodes={[
+     *                     { id: 'orders', label: 'Orders' },
+     *                     { id: 'customers', label: 'Customers' },
+     *                     { id: 'clean', label: 'Clean the data' },
+     *                     { id: 'report', label: 'Sales report', data: { customColor: 'orange', tooltip: 'Every morning' } },
+     *                 ]}
+     *                 links={[
+     *                     { id: 'a', source: 'orders', target: 'clean', label: 'daily' },
+     *                     { id: 'b', source: 'customers', target: 'clean' },
+     *                     { id: 'c', source: 'clean', target: 'report' },
+     *                 ]}
+     *                 clusters={[{ id: 'sources', label: 'Sources', childNodeIds: ['orders', 'customers'] }]}
+     *                 highlight={shown ? { links: ['a', 'c'] } : undefined}
+     *                 flow={shown}
      *             />
      *         </div>
      *     );

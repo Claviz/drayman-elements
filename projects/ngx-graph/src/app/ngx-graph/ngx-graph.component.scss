@@ -1,0 +1,145 @@
+// The graph fills the element, and the element takes its height from its own style or its parent: the graph never sizes
+// what it measures. The element's padding stays around the graph.
+:host {
+    display: block;
+    position: relative;
+    height: 100%;
+    min-height: 0;
+    // Inherited: its end tells that the text colour changed, and with it what the graph lies on.
+    transition: color 1ms;
+}
+
+.place {
+    position: absolute;
+    inset: 0;
+    padding: inherit;
+}
+
+// Gives the element a size where neither its style nor its parent does, and takes no more than they give where they do.
+.default-size {
+    height: 300px;
+    max-height: 100%;
+    // As wide as this only in a place as wide as its content: a column that can shrink to nothing keeps no place from
+    // being narrower.
+    display: grid;
+    grid-template-columns: minmax(0, 400px);
+}
+
+.canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: grab;
+    user-select: none;
+    // A finger moves the graph, not the page. Two zoom the page, as anywhere on it.
+    touch-action: pinch-zoom;
+
+    &:active {
+        cursor: grabbing;
+    }
+}
+
+text {
+    dominant-baseline: central;
+    fill: currentColor;
+    // As they are measured, whatever the place gives its texts.
+    font-style: normal;
+    letter-spacing: normal;
+    word-spacing: normal;
+    text-transform: none;
+}
+
+.clickable {
+    cursor: pointer;
+}
+
+.group {
+    rect {
+        fill-opacity: 0.05;
+        stroke: currentColor;
+        stroke-opacity: 0.16;
+    }
+
+    // A wash too: the name and the lines on it are in the text colour, which reads on it whatever the colour is.
+    .own-colour {
+        fill-opacity: 0.25;
+    }
+}
+
+.group-name {
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.line {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5px;
+}
+
+// A line is easier to click than it is wide.
+.reach {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 14px;
+}
+
+.link-label {
+    font-size: 12px;
+    text-anchor: middle;
+}
+
+.node-label {
+    text-anchor: middle;
+    white-space: pre;
+}
+
+// A highlight: its nodes and links strong, the others faded, in place.
+.group, .node, .link, .link-label {
+    transition: opacity 0.3s ease;
+}
+
+.faded {
+    opacity: 0.25;
+}
+
+.lit .line {
+    stroke-width: 2.5px;
+}
+
+// What moves is what the reader follows: the one thing in signal.
+.flow {
+    fill: #FF4800;
+    pointer-events: none;
+}
+
+.mini-map {
+    cursor: pointer;
+}
+
+.mini-map-back {
+    fill: currentColor;
+    fill-opacity: 0.08;
+}
+
+.mini-map-nodes {
+    fill: currentColor;
+    fill-opacity: 0.4;
+}
+
+.mini-map-shown {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1px;
+    vector-effect: non-scaling-stroke;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .flow {
+        display: none;
+    }
+
+    .group, .node, .link, .link-label {
+        transition: none;
+    }
+}
