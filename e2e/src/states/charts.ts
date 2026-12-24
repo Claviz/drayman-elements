@@ -19,7 +19,8 @@ const types = {
 
 const still = Object.fromEntries(Object.entries({
     ...types,
-    'bars without data': { type: 'verticalBar', results: [], ...axes },
+    'bars without data': { type: 'verticalBar', results: [], ...axes, showXAxisLabel: true, xAxisLabel: 'Region' },
+    'horizontal bars without data': { type: 'horizontalBar', results: [], ...axes, showYAxisLabel: true, yAxisLabel: 'Region' },
     'bars with a legend, labels and amounts': {
         type: 'verticalBar', results: single, ...axes, legend: true, legendTitle: 'Teams', showDataLabel: true, valueFormat: { style: 'currency', currency: 'EUR' }, locale: 'de',
         customColors: [{ name: 'Beta', value: '#FF4800' }],

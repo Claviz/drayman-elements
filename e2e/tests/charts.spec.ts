@@ -61,6 +61,8 @@ test('an open tooltip stays right above its bar when the bar grows', async ({ pa
     }).toBeLessThan(3);
 });
 
+// Guards the fix that lets open tooltips follow the data: 1.97.1 passes, as its tooltips never changed. Without the cells'
+// own trackBy (ngx-charts-fixes.ts) it fails.
 test("a heat map's open tooltip stays with its cell when names come and go", async ({ page }) => {
     await page.goto('/chart-tooltip-follows?type=heatMap');
     // Each cell is a group with a shape in it.
@@ -69,7 +71,7 @@ test("a heat map's open tooltip stays with its cell when names come and go", asy
     const alpha = cells.first();
     await alpha.hover({ position: { x: 20, y: (await alpha.boundingBox())!.height - 3 } });
     await expect(tooltip(page)).toHaveText(/North, Alpha\s*30/);
-    // What the tooltip says from now on: before, it said Delta's value for a moment, as Delta took the first cell's place.
+    // What the tooltip says from now on: without the fix's trackBy, Delta's value for a moment, as Delta takes the first cell's place.
     await tooltip(page).evaluate(x => {
         const said = (window as any).said = [] as string[];
         new MutationObserver(() => said.push(x.textContent!)).observe(x, { childList: true, subtree: true, characterData: true });
@@ -90,7 +92,7 @@ test("a heat map's open tooltip stays with its cell when names come and go", asy
     }).toPass();
     const open = await tooltip(page).elementHandle();
     await page.getByPlaceholder('Beta').fill('0');
-    // Before, it stayed and gave Gamma's value.
+    // Without it, the tooltip stays and gives Gamma's value.
     await expect(cells).toHaveCount(4);
     await expect.poll(() => open!.evaluate(x => x.isConnected), 'the tooltip is still open').toBe(false);
 });
@@ -120,12 +122,13 @@ for (const [type, beta] of [['pieGrid', '[ngx-charts-pie-grid-series] >> nth=1']
     });
 }
 
+// Guards the fix that lets open tooltips follow the data: 1.97.1 passes, as it placed a tooltip once. Without setting the tooltip's side again each time it fails.
 test('an open tooltip with no room above or below its bar stays on one side when the data changes', async ({ page }) => {
     await page.setViewportSize({ width: 600, height: 330 });
     await page.goto('/chart-tooltip-follows?type=verticalBar&height=300px');
     await page.locator('.chart path.bar').nth(2).hover();
     await expect(tooltip(page)).toHaveText(/Gamma\s*40/);
-    // Where it is at each frame. Before, it changed sides at each one.
+    // Where it is at each frame.
     await tooltip(page).evaluate(x => {
         const sides = (window as any).sides = new Set<string>();
         const look = () => { sides.add(/position-\w+/.exec(x.className)![0]); requestAnimationFrame(look); };
@@ -216,6 +219,51 @@ test('a card that is still counting up when its number changes ends on the new o
     // Longer than counting takes: before, 530 was there at first, then 30.
     await page.waitForTimeout(1_500);
     expect((await numbers.allTextContents()).map(x => x.trim())).toEqual(['530', '520', '540']);
+});
+
+test('a card whose number changes twice in quick succession makes the last one as large as on a new card', async ({ page }) => {
+    // Short waits take longer, as on a busy computer.
+    await page.addInitScript(() => {
+        const { setTimeout } = window;
+        (window as any).setTimeout = (run: () => void, wait = 0, ...rest: any[]) => setTimeout(run, wait && wait < 50 ? wait + 60 : wait, ...rest);
+    });
+    await page.goto('/chart-tooltip-follows?type=numberCard');
+    const heights = () => page.locator('.chart .value-text').evaluateAll(all => all.map(x => Math.round(x.getBoundingClientRect().height)));
+    await expect(page.locator('.chart .value-text')).toHaveText(['30', '20', '40']);
+    // Longer than counting takes.
+    await page.waitForTimeout(1_500);
+    const before = await heights();
+    await page.locator('.chart drayman-ngx-charts').evaluate(async (chart: any) => {
+        const { results } = chart;
+        chart.results = results.map((x: any) => ({ ...x, value: x.value * 1_234_567 }));
+        for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
+        chart.results = results;
+    });
+    // Longer than the late waits: until then the heights can be the right ones for a moment.
+    await page.waitForTimeout(500);
+    await expect(page.locator('.chart .value-text')).toHaveText(['30', '20', '40']);
+    await expect.poll(heights).toEqual(before);
+});
+
+test('the numbers beside a chart have as much room whatever their width, and so has the title', async ({ page }) => {
+    await page.goto('/chart-axis-room');
+    const boxes = page.locator('[title^="Up to"]');
+    await expect(boxes.locator('.y.axis text')).not.toHaveCount(0);
+    // What is free left of the title, and between it and the numbers. Numbers 15 pixels wide had 15 less.
+    const room = () => boxes.evaluateAll(all => all.map(box => {
+        const { left } = box.getBoundingClientRect();
+        const title = box.querySelector('[ngx-charts-axis-label] text')?.getBoundingClientRect();
+        const numbers = box.querySelector('[ngx-charts-y-axis-ticks] > g')?.getBoundingClientRect();
+        return { box: box.getAttribute('title'), title: title && title.left - left, numbers: numbers && title && numbers.left - title.right };
+    }));
+    await expect(async () => {
+        const [first, ...others] = await room();
+        expect(first.title).toBeGreaterThan(0);
+        for (const other of others) {
+            expect(Math.abs(other.title! - first.title!), `${other.box}: left of the title`).toBeLessThan(2);
+            expect(Math.abs(other.numbers! - first.numbers!), `${other.box}: between the title and the numbers`).toBeLessThan(2);
+        }
+    }).toPass({ timeout: 5_000 });
 });
 
 test('a tooltip shows a name with HTML in it as text', async ({ page }) => {
@@ -346,6 +394,8 @@ test('names that only some series have keep their order', async ({ page }) => {
     await expect.poll(rows).toEqual(['12/1/2026', '12/2/2026', '12/3/2026']);
 });
 
+// Guards the fix that leaves a hidden chart undrawn until it is shown (the closed tab here): 1.97.1 passes, as it drew every chart at once. Without
+// `outdated` in ngx-charts.component.ts, or without the exception for a chart with its own view, it fails.
 test('a chart follows its class, its padding and what it lies on when they change, and is drawn once a closed tab opens', async ({ page }) => {
     await page.goto('/chart-follows');
     const size = async (box: string) => { const place = (await page.locator(`.${box} svg`).boundingBox())!; return [place.width, place.height]; };

@@ -3,7 +3,7 @@ import {
   BarHorizontalComponent, BarHorizontalNormalizedComponent, BarHorizontalStackedComponent, BarLabelComponent, BarVertical2DComponent, BarVerticalComponent,
   BarVerticalNormalizedComponent, BarVerticalStackedComponent, BaseChartComponent, CardComponent, CardSeriesComponent, CountUpDirective, GaugeAxisComponent,
   HeatCellSeriesComponent, HeatMapComponent, LineChartComponent, PieGridComponent, PolarChartComponent, PolarSeriesComponent, Timeline,
-  TooltipArea, TooltipDirective, XAxisTicksComponent, count, decimalChecker,
+  TooltipArea, TooltipDirective, XAxisComponent, XAxisTicksComponent, YAxisComponent, count, decimalChecker,
 } from '@swimlane/ngx-charts';
 
 // What ngx-charts itself gets wrong, corrected in its own methods. Importing this file is enough.
@@ -224,12 +224,19 @@ CardSeriesComponent.prototype.update = function() {
   this.medianSize = undefined;
   updateCards.call(this);
 };
+
+// A card's number was also measured by what the card said at that moment: the number before it, when two came shortly after
+// each other, or one it was still counting up from.
+const numberOf = (card: any, value: number) => (card.valueFormatting ?? (x => x.value.toLocaleString()))({ label: card.label, data: card.data, value });
 const { scaleText } = CardComponent.prototype;
 CardComponent.prototype.scaleText = function() {
-  const { style } = this.textEl.nativeElement;
+  const { style, firstChild } = this.textEl.nativeElement;
+  const said = firstChild.data;
+  firstChild.data = this.paddedValue(numberOf(this, this.data.value));
   this.textFontSize = 12;
   style.fontSize = '12pt';
   scaleText.call(this);
+  firstChild.data = said;
   style.fontSize = `${this.textFontSize}pt`;
 };
 
@@ -240,10 +247,9 @@ CardComponent.prototype.startCount = function() {
   }
   this.initialized = true;
   const last = this.data.value;
-  const written = (value: number) => (this.valueFormatting ?? (card => card.value.toLocaleString()))({ label: this.label, data: this.data, value });
   count(0, last, decimalChecker(last), 1, ({ value, finished }) => this.zone.run(() => {
     if (this.data.value === last) {
-      this.value = finished ? written(last) : this.paddedValue(written(value));
+      this.value = finished ? numberOf(this, last) : this.paddedValue(numberOf(this, value));
       this.cd.markForCheck();
     }
   }));
@@ -254,6 +260,16 @@ const { update: updateXAxisTicks } = XAxisTicksComponent.prototype;
 XAxisTicksComponent.prototype.update = function() {
   this.verticalSpacing = 20;
   updateXAxisTicks.call(this);
+};
+
+// An axis tells its chart how much room its texts take only when that differs from what it started with, and that was not the
+// room a new chart leaves: numbers 15 pixels wide got no room, and a title beside or under an axis without texts was in the
+// wrong place. Both start with no room for texts now, which under a chart is 30 pixels to the title.
+(YAxisComponent.prototype as any).ngOnInit = function() {
+  this.labelOffset = 0;
+};
+(XAxisComponent.prototype as any).ngOnInit = function() {
+  this.labelOffset = 30;
 };
 
 // The part of the timeline that a person picked stayed the same place on it, and the chart stayed at the same dates or

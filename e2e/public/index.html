@@ -10,6 +10,19 @@
     <script src="/zone.min.js"></script>
     <script src="/drayman-framework-client.js"></script>
     <style>
+        /* Instrument Sans in the place of Roboto, which Material's theme names too: the same typeface on every computer, as
+           what an element makes room for depends on how wide its texts are. */
+        @font-face {
+            font-family: Roboto;
+            src: url('/instrument-sans-400.woff2');
+        }
+
+        @font-face {
+            font-family: Roboto;
+            font-weight: 500;
+            src: url('/instrument-sans-500.woff2');
+        }
+
         body {
             font-family: Roboto, sans-serif;
         }
@@ -22,8 +35,11 @@
         const element = document.createElement('drayman-element');
         element.setAttribute('component', location.pathname.slice(1));
         element.setAttribute('options', JSON.stringify(Object.fromEntries(new URLSearchParams(location.search))));
-        document.body.append(element);
-        initializeDraymanFramework();
+        // Elements measure their texts when they are drawn, so the typeface comes first.
+        Promise.all([400, 500].map(weight => document.fonts.load(`${weight} 12px Roboto`))).then(() => {
+            document.body.append(element);
+            initializeDraymanFramework();
+        });
     </script>
 </body>
 

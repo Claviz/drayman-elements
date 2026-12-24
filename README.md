@@ -90,7 +90,7 @@ sudo npm run create-element -- %%element-name-in-kebab-case%% %%ElementNameInPas
 
 ### Tests
 
-End-to-end tests in `e2e/`: a small Drayman app with components that use the elements, opened in a real browser. Its server is Drayman Framework, its page is the one under "Installing", and the elements are built from this checkout, packed and installed as npm publishes them.
+End-to-end tests in `e2e/`: a small Drayman app with components that use the elements, opened in a real browser. Its server is Drayman Framework, its page is the one under "Installing" with a typeface of its own, so that texts are as wide on every computer, and the elements are built from this checkout, packed and installed as npm publishes them.
 
 Set up once (Node 20):
 
@@ -107,7 +107,7 @@ Then `npm run e2e`. It builds only the elements whose code, or that of an elemen
 - `npm --prefix e2e run typecheck` checks the test components against the elements' types, which running them doesn't.
 - `E2E_ELEMENTS=1.96.0 npm run e2e` tests a published version instead of this checkout, `E2E_ELEMENTS=<file>.tgz` a packed one. In PowerShell: `$env:E2E_ELEMENTS='1.96.0'; npm run e2e`, and `$env:E2E_ELEMENTS=$null` to test this checkout again.
 
-A change to an element comes with a test of what it changes: a component in `e2e/src/components/`, named after the element, and a test in `e2e/tests/<element>.spec.ts` that opens it and does what a person does. The test must fail on the last published version (`E2E_ELEMENTS`), or it doesn't catch what the change fixes. Any `drayman-*` element a component uses is built and tested with no further setup.
+A change to an element comes with a test of what it changes: a component in `e2e/src/components/`, named after the element, and a test in `e2e/tests/<element>.spec.ts` that opens it and does what a person does. The test must fail on the last published version (`E2E_ELEMENTS`), or it doesn't catch what the change fixes. One that guards against a fault the fix itself could bring passes there: take that part of the fix out to see the test fail, and say so in a comment that starts with "Guards the fix". Any `drayman-*` element a component uses is built and tested with no further setup.
 
 An open element changes too: other data, another type, an option added or taken away. `e2e/src/states/` holds groups of option sets for each element, and `e2e/tests/changed-while-open.spec.ts` changes it from each set to the others of its group and compares it with a new one, also after changes while it is hidden. It fails for an element without states and for an option that is in none of them; a new type goes into one too.
 

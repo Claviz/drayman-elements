@@ -6,6 +6,9 @@ import { expect, test } from './fixtures';
 
 // An element that is changed while it is open, or in a closed tab, has to end up the same as a new one with the same options.
 
+// What moves on its own is in another place each time it is looked at.
+test.use({ contextOptions: { reducedMotion: 'reduce' } });
+
 const components = path.join(__dirname, '../src/components');
 // Their tests are older than this one.
 const withoutStates = ['drayman-button', 'drayman-grid', 'drayman-table'];
@@ -61,7 +64,11 @@ for (const [element, group, all] of Object.entries(states).flatMap(([element, gr
     const names = Object.keys(all);
     const open = async (page: Page) => {
         await page.goto(`/changed-while-open?element=${element}&group=${encodeURIComponent(group)}`);
-        await expect.poll(async () => Object.values(await seen(page.locator('.new'))).filter(marks => !marks.length)).toEqual([]);
+        // Every one is there and drawn, not only the page: the elements' script may come later.
+        for (const boxes of [page.locator('.new'), page.locator('.changed')]) {
+            await expect(boxes).toHaveCount(names.length);
+            await expect.poll(async () => Object.entries(await seen(boxes)).filter(([name, marks]) => name !== 'nothing' && !marks.length)).toEqual([]);
+        }
     };
     const change = async (page: Page, step: number) => {
         await page.getByRole('button', { name: 'Change' }).click();
