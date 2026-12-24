@@ -187,6 +187,14 @@ BarComponent.prototype.getStartingPath = function() {
   return everyCorner(getStartingPath.call(this));
 };
 
+// The browser gives the same label another width at another place, 13 or 13.00001 pixels, and the chart, rounded down, was then a
+// pixel smaller.
+const { getSize } = BarLabelComponent.prototype;
+BarLabelComponent.prototype.getSize = function() {
+  const { width, height, negative } = getSize.call(this);
+  return { width: Math.round(width * 100) / 100, height: Math.round(height * 100) / 100, negative };
+};
+
 // Bars leave room for their labels, as much as the largest label the chart ever had. Now it is as much as those it has.
 const barLabels = new Set<any>();
 const { ngAfterViewInit } = BarLabelComponent.prototype;
