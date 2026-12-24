@@ -41,7 +41,8 @@ export const component: DraymanComponent<{ element: string; seed: string; still?
     return () => {
         // Another tag makes the page put a new element in the place of the last one, also after two clicks at once.
         const New = ['div', 'section', 'article'][step % 3] as any;
-        return <div>
+        // The page scrolled by itself when a new one it kept in place was replaced, and the pointer was then on the box above.
+        return <div style={{ overflowAnchor: 'none' }}>
             <button onClick={changeAll} onKeyDown={changeAll}>Change</button>
             <span className="step">{step}</span>
             <script type="application/json">{JSON.stringify(options)}</script>

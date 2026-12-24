@@ -10,7 +10,7 @@ const tooltip = (page: Page) => page.locator('.ngx-charts-tooltip-content');
 // How far what a chart draws reaches past its box, to the right and below.
 const spill = (box: Locator) => box.evaluate(x => {
     const place = x.getBoundingClientRect();
-    const drawn = [...x.querySelectorAll('svg, .chart-legend, .advanced-pie-legend-wrapper')].map(y => y.getBoundingClientRect());
+    const drawn = [...x.querySelectorAll('svg, .chart-legend, .scale-legend-label span, .advanced-pie-legend-wrapper')].map(y => y.getBoundingClientRect());
     return Math.round(Math.max(0, ...drawn.flatMap(y => [y.right - place.right, y.bottom - place.bottom])));
 });
 
@@ -300,10 +300,16 @@ test('a chart is drawn in a place as wide as its content, and is no wider than a
 
 test('a chart fits its box with its legend, which scrolls when it has many names', async ({ page }) => {
     await page.goto('/chart-legend-fit');
-    for (const box of ['slices', 'bars', 'heat', 'advanced', 'many']) {
+    for (const box of ['slices', 'bars', 'heat', 'scale', 'scale-sized', 'advanced', 'many']) {
         await expect(page.locator(`.${box} svg`).first()).toBeVisible();
         // Before, a legend below hung up to 55 pixels out of the box.
         await expect.poll(() => spill(page.locator(`.${box}`)), box).toBe(0);
+    }
+    // The numbers of a scale beside a chart are beside it, not over it.
+    for (const box of ['scale', 'scale-sized']) {
+        const plot = (await page.locator(`.${box} svg`).first().boundingBox())!;
+        const numbers = await page.locator(`.${box} .scale-legend-label span`).evaluateAll(all => all.map(x => x.getBoundingClientRect().left));
+        expect(numbers.map(x => x >= plot.x + plot.width - 1), box).toEqual([true, true]);
     }
     // Every name can be reached, and the plot keeps most of the box.
     const last = page.locator('.many .legend-label', { hasText: 'Product 39' });
@@ -479,6 +485,47 @@ test('numbers are written plainly, or in the format and language the script give
     await expect.poll(async () => (await texts(page.locator('.years'))).some(x => x === '2025')).toBe(true);
     await page.locator('.money path.bar').first().hover();
     await expect(tooltip(page)).toHaveText(/Alpha\s*€12,500/);
+});
+
+test('totals, shares and the ends of a scale are in the format and language the script gives too', async ({ page }) => {
+    // Languages differ in the space before a sign.
+    const plain = (all: string[]) => all.map(x => x.replace(/\s+/g, ' ').trim());
+    const legend = (box: string) => page.locator(`.${box} .scale-legend-label`).allTextContents().then(plain);
+    await page.goto('/chart-shares');
+    // Before: Total: 12,500 and 29.4%.
+    await expect.poll(() => texts(page.locator('.pies')).then(plain)).toEqual(['29,4 %', 'Alpha', 'Verkauf: 12.500 €', '70,6 %', 'Beta', 'Verkauf: 30.000 €']);
+    await expect.poll(() => texts(page.locator('.still')).then(plain)).toEqual(expect.arrayContaining(['29.4%', 'Total: 12,500']));
+    await expect.poll(() => legend('map')).toEqual(['30.000 €', '0 €']);
+    await expect.poll(() => legend('bars')).toEqual(['30.000 €', '0 €']);
+    await expect.poll(() => legend('upright')).toEqual(['100', '0']);
+    for (const [box, says] of [['upright', 'Nord • Alpha 29,41 %'], ['flat', 'Nord • Alpha 29,41 %'], ['english', 'Nord • Alpha 29.41%']]) {
+        await page.locator(`.${box} path.bar`).first().hover();
+        await expect(tooltip(page).filter({ hasText: says.slice(-7) }), box).toHaveText(new RegExp(says.replace(/[ ]/g, '\\s*')));
+    }
+    const area = (await page.locator('.areas .tooltip-area').boundingBox())!;
+    await page.mouse.move(area.x + 1, area.y + area.height / 2);
+    await expect(tooltip(page).filter({ hasText: 'Süd' })).toHaveText(/Nord:\s*80,65\s%\s*Süd:\s*19,35\s%/);
+});
+
+test('a click gives a missing name as it is, a number that came as text as a number, and no size of its own for a bubble', async ({ page }) => {
+    await page.goto('/chart-odd-clicks');
+    const clicked = page.locator('.clicked');
+    // A bar without a name, whose value came as text.
+    await page.locator('.bars path.bar').first().click();
+    await expect(clicked).toHaveText('{"name":null,"value":20,"label":""}');
+    await page.locator('.shares path.bar').first().click();
+    await expect.poll(async () => Object.keys(JSON.parse(await clicked.textContent() ?? '')).sort()).toEqual(['label', 'name', 'series', 'value']);
+    // A card without a name looks like the others.
+    await expect.poll(() => page.locator('.cards rect.card').evaluateAll(all => all.map(x => getComputedStyle(x).fill))).toEqual(['rgb(25, 50, 50)', 'rgb(25, 50, 50)']);
+    await page.locator('.own path.bar').click();
+    await expect.poll(async () => JSON.parse(await clicked.textContent() ?? '')).toMatchObject({ value: 5, x: '0012', r: 'North', min: 'low' });
+    await expect(page.locator('.ranges path.line')).toHaveAttribute('d', /^M[\d.]+,[\d.]+L[\d.]+,[\d.]+$/);
+    // A bubble without a size is drawn in the smallest one and says none.
+    await expect.poll(() => page.locator('.bubbles circle').evaluateAll(all => all.map(x => x.getAttribute('r')))).toEqual(['3', '3', '10']);
+    await page.locator('.bubbles circle').first().hover();
+    await expect(tooltip(page).filter({ hasText: 'One' })).toHaveText(/^\s*Nord, One\s*1\s*5\s*$/);
+    await page.locator('.bubbles circle').first().click();
+    await expect.poll(async () => JSON.parse(await clicked.textContent() ?? '')).toEqual({ name: 'One', series: 'Nord', x: 1, y: 5, value: 5 });
 });
 
 test('a chart is in the default chart colours and its box\'s text colour, unless it has a scheme', async ({ page }) => {

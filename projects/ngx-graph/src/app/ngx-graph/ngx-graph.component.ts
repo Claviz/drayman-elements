@@ -641,7 +641,8 @@ export class NgxGraphComponent implements OnChanges, AfterViewInit, OnDestroy {
       place.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight),
       place.clientHeight - parseFloat(paddingTop) - parseFloat(paddingBottom),
     ];
-    if (width <= 0 || height <= 0) {
+    // A graph that leaves the page has no padding to read, and so no number here.
+    if (!(width > 0 && height > 0)) {
       // In a closed tab or a folded panel, for example.
       this.folded = true;
       return;

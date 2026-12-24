@@ -58,6 +58,10 @@
         stroke-opacity: 0.16;
     }
 
+    .ngx-charts-outer:has(.scale-legend:not(.horizontal-legend)) {
+        min-width: max-content;
+    }
+
     // Beside or under the plot, which floats too. In a line of text they would be as high as the line, taller than the
     // chart's place.
     .chart-legend, .advanced-pie-legend-wrapper {
@@ -81,6 +85,12 @@
 
         .legend-label {
             margin: 4px 8px;
+        }
+
+        // As wide as its numbers beside the chart, which leaves it that room (fittedView).
+        .scale-legend:not(.horizontal-legend) {
+            min-width: max-content;
+            white-space: nowrap;
         }
 
         // A scale's numbers beside the middle of its bar.

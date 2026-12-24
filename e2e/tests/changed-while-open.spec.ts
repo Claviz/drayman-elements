@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { states } from '../src/states';
-import { graphLeaving } from '../src/states/known';
 import { expect, test, withoutClick } from './fixtures';
 import { difference, seen } from './seen';
 
@@ -38,8 +37,6 @@ for (const [element, all] of Object.entries(states)) {
 // seed: E2E_SEEDS=7 runs that one again, and E2E_SEEDS=1-20 a longer series.
 const [first, last = first] = (process.env.E2E_SEEDS ?? '1-2').split('-').map(Number);
 for (const element of Object.keys(states)) test.describe(() => {
-    if (element === 'drayman-ngx-graph') test.use({ expectedPageProblems: [[graphLeaving], { scope: 'test' }] });
-
     for (let seed = first; seed <= last; seed++) test.describe(() => {
         if (seed % 2 === 0) test.use({ slow: true });
 

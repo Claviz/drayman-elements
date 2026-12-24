@@ -47,6 +47,7 @@ const still = Object.fromEntries(Object.entries({
     'a pie with other slices and long names': { type: 'pie', results: single, labels: true, trimLabels: false, maxLabelLength: 3, explodeSlices: true, arcWidth: 0.5, view: [300, 200] },
     'pies of a given total': { type: 'pieGrid', results: single, designatedTotal: 200, minWidth: 100, label: 'Of 200' },
     'cards in other colours': { type: 'numberCard', results: single, cardColor: '#193232', bandColor: '#FF4800', emptyColor: '#E7E3D9', textColor: '#FFFFFF', innerPadding: 4, designatedTotal: 200 },
+    'a heat map with a scale in amounts': { type: 'heatMap', results: several, ...axes, legend: true, valueFormat: { style: 'currency', currency: 'EUR' }, locale: 'de' },
     'bubbles of other sizes': { type: 'bubble', results: points, ...axes, minRadius: 8, maxRadius: 30 },
     'a radar with cut names': { type: 'polarRadar', results: several, ...axes, labelTrimSize: 2, labelTrim: true, yAxisMinScale: 100, showSeriesOnHover: false, rangeFillOpacity: 0.6 },
 }).map(([name, state]) => [name, { ...state, animations: false }]));
@@ -58,6 +59,7 @@ const large = single.map(x => ({ ...x, value: x.value * 1_234_567 }));
 const moving = {
     'pies of a grid': { type: 'pieGrid', results: single },
     'pies of a grid with a label': { type: 'pieGrid', results: single, label: 'Visits' },
+    'pies of a grid with amounts': { type: 'pieGrid', results: single, valueFormat: { style: 'currency', currency: 'EUR' }, locale: 'de' },
     'an advanced pie': { type: 'advancedPie', results: single, label: 'Visits' },
     'cards': { type: 'numberCard', results: large },
     'fewer cards': { type: 'numberCard', results: single.slice(1) },

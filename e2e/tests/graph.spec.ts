@@ -64,6 +64,8 @@ test('a label shows text as it is, runs nothing and stays inside its node', asyn
     expect(await Promise.all([4, 5, 6].map(lines))).toEqual([['when a<b and c>d'], ['List<B> of rows'], ['x&copy=1 & y']]);
     await expect(page.getByText('Failed')).toHaveCSS('fill', 'rgb(255, 0, 0)');
     await expect(page.getByText('to <b>b</b>')).toBeVisible();
+    await expect(page.getByText('Bold')).toHaveCSS('font-weight', '700');
+    await expect(page.getByText('slanted')).toHaveCSS('font-style', 'italic');
     const [rects, texts] = [await boxes(page.locator('.node rect')), await boxes(page.locator('.node text'))];
     expect(texts.filter((text, i) => !inside(text, rects[i]))).toEqual([]);
     // Longer than an image takes to fail.
@@ -824,14 +826,25 @@ test('dragging a node moves no view: the graph still follows its data and its pl
     await expect.poll(async () => middle(around(await boxes(page.locator('.node')))).y).toBeCloseTo(middle(await box(page.locator('.frame'))).y, 0);
 });
 
-test('nodes that were dragged are laid out anew with another graph or another direction', async ({ page }) => {
+// Guards what already worked: it passes on older versions too. Without forgetting where nodes were dragged to when the graph
+// changes it fails.
+test('nodes that were dragged are laid out anew with another graph, another size of a node, a group or another direction', async ({ page }) => {
     const inLine = async (side: 'x' | 'y') => new Set((await boxes(page.locator('.node'))).map(x => Math.round(x[side] + (side === 'x' ? x.width : x.height) / 2))).size === 1;
-    await steps(page, { ...chain(3), draggingEnabled: true }, { ...chain(4), draggingEnabled: true }, { ...chain(4), orientation: 'TB' });
+    const larger = chain(4).nodes.map((x, i) => i === 3 ? { ...x, label: 'A step with a long name' } : x);
+    await steps(page, { ...chain(3), draggingEnabled: true }, { ...chain(4), draggingEnabled: true }, { ...chain(4), nodes: larger, draggingEnabled: true },
+        { ...chain(4), nodes: larger, draggingEnabled: true, clusters: [{ id: 'g', label: 'Group', childNodeIds: [larger[0].id] }] }, { ...chain(4), orientation: 'TB' });
     await drag(page, middle(await box(exact(page, 'Step 2'))), 0, 60);
     expect(await inLine('y')).toBe(false);
     await click(page, 'Next');
     await expect(page.locator('.node')).toHaveCount(4);
     expect(await inLine('y')).toBe(true);
+    // A box of another size, and a group.
+    for (const _ of ['size', 'group']) {
+        await drag(page, middle(await box(exact(page, 'Step 2'))), 0, 60);
+        expect(await inLine('y')).toBe(false);
+        await click(page, 'Next');
+        await expect.poll(() => inLine('y')).toBe(true);
+    }
     await drag(page, middle(await box(exact(page, 'Step 2'))), 30, 60);
     await click(page, 'Next');
     await expect.poll(() => inLine('x')).toBe(true);
@@ -1217,10 +1230,10 @@ test('a graph is as high as its place, or has a height of its own', async ({ pag
 
 // Guards what already worked: it passes on older versions too.
 test('a graph on a scaled display is the same size and its labels fit', async ({ browser, page: usual }) => {
-    await open(usual, '/graph-labels', 8);
+    await open(usual, '/graph-labels', 9);
     const context = await browser.newContext({ deviceScaleFactor: 1.25, viewport: { width: 1000, height: 660 } });
     const page = await context.newPage();
-    await open(page, '/graph-labels', 8);
+    await open(page, '/graph-labels', 9);
     const [rects, texts] = [await boxes(page.locator('.node rect')), await boxes(page.locator('.node text'))];
     expect(texts.filter((text, i) => !inside(text, rects[i]))).toEqual([]);
     const usualRects = await boxes(usual.locator('.node rect'));
@@ -1229,7 +1242,6 @@ test('a graph on a scaled display is the same size and its labels fit', async ({
 });
 
 test('a graph that leaves the page writes nothing in the console', async ({ page }) => {
-    test.fail(true, 'src/states/known.ts');
     // The page is drawn again before the graph is cleaned up.
     await lateTimers(page);
     await page.goto('/graph-leaves');

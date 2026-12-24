@@ -12,7 +12,7 @@ const plain: Record<string, Record<string, any>> = {
 // send it, and a field that is left out may come as null.
 const odd: Record<string, (value: any) => Record<string, any>> = {
     string: () => ({ 'left out': undefined, 'null': null, 'empty': '', 'zero': 0, 'a year': 2026, 'long': 'A name that is far too long for the place it has here', 'HTML': '<b>Bold</b> & "so"' }),
-    number: value => ({ 'left out': undefined, 'null': null, 'as text': String(value), 'zero': 0, 'below zero': -7, 'tiny': 0.0004, 'huge': 5e11 }),
+    number: value => ({ 'left out': undefined, 'null': null, 'as text': String(value), 'an empty text': '', 'another text': 'n/a', 'zero': 0, 'below zero': -7, 'tiny': 0.0004, 'huge': 5e11 }),
     list: value => ({ 'left out': undefined, 'null': null, 'none': [], 'an empty place': [null, ...value], 'the first one twice': [value[0], ...value] }),
 };
 const kind = (value: any) => Array.isArray(value) ? 'list' : typeof value;
@@ -45,7 +45,7 @@ const oddities = (options: any) => {
         for (const [what, odd] of Object.entries(odd_(value))) {
             all[`${name} ${what}`] = {
                 options: put(odd), without: /an empty place|twice/.test(what) ? options : without, ...(/\.(name|label)$/.test(name) ? { shapes: options } : {}),
-                ...(what === 'null' ? { like: `${name} left out` } : what === 'as text' ? { like: 'right' } : {}),
+                ...(/^(null|an empty text|another text)$/.test(what) ? { like: `${name} left out` } : what === 'as text' ? { like: 'right' } : {}),
             };
         }
     };
@@ -74,7 +74,11 @@ const oddities = (options: any) => {
 
 const isIn = (list: [RegExp, RegExp][], kind: string, oddity: string) => list.some(([kinds, oddities]) => kinds.test(kind) && oddities.test(oddity));
 // What an element has no place for: a share of a total, and an area, can't be below zero. These are not tried.
-const limits: [RegExp, RegExp][] = [[/Normalized$|^treeMap/, /below zero$/]];
+const limits: [RegExp, RegExp][] = [
+    [/Normalized$|^treeMap/, /below zero$/],
+    // Along an axis of bubbles that is a name.
+    [/^bubble/, /[xy] another text$/],
+];
 // The first name under a line or an area is at a slant, and a long one begins a few pixels left of the box.
 const slanted: [RegExp, RegExp][] = [[/^(line|area)/, /series\.name (long|HTML)$/]];
 

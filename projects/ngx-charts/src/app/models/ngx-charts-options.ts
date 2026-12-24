@@ -85,7 +85,9 @@ export interface DraymanNgxCharts {
      *
      * A name (or a bubble's x or y) given as a Date is drawn as a date, on lines, areas and bubbles along a time axis. When
      * every Date is midnight UTC, as a DATE from a database is, they are days, the same for every viewer; otherwise times
-     * are in the viewer's time zone. A point without a value is left out; in plain bars its name keeps its place.
+     * are in the viewer's time zone. A point without a value is left out; in plain bars its name keeps its place. So is a bubble
+     * without an x or y; one without an r is as small as the smallest. A missing name is an empty one; on lines and areas
+     * along dates or numbers its point is left out. A number may come as text such as '12.5'; a click gives it as a number.
      */
     results?: any[];
     /**
@@ -103,7 +105,7 @@ export interface DraymanNgxCharts {
      */
     scheme?: any;
     /**
-     * Enable animations.
+     * Enable animations. Advanced pies, pie grids and tree maps with a `valueFormat` or `locale` stand still.
      */
     animations?: boolean;
     /**
@@ -154,9 +156,9 @@ export interface DraymanNgxCharts {
     showDataLabel?: boolean;
     dataLabelFormatting?: any;
     /**
-     * How values are written on the value axis, in data labels, tooltips, cards, tree maps, advanced pies and gauges: Intl.NumberFormat
-     * options, such as `{ style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }`. Shares in percent (normalized
-     * charts) and the totals under a pie grid's pies keep their own form.
+     * How values are written on the value axis, on a scale of colours, in data labels, tooltips, cards, tree maps, advanced
+     * pies, pie grids and gauges: Intl.NumberFormat options, such as `{ style: 'currency', currency: 'EUR',
+     * maximumFractionDigits: 0 }`. Shares in percent (normalized charts, pie grids) follow `locale` only.
      */
     valueFormat?: Intl.NumberFormatOptions;
     /** The language numbers and dates are written in, such as 'lv-LV'. The browser's by default. */

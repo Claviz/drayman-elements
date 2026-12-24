@@ -295,6 +295,7 @@
             (select)="selected($event)"
             (activate)="activated($event)"
             (deactivate)="deactivated($event)">
+            <ng-template #tooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="shareTooltip; context: { $implicit: model }"></ng-container></ng-template>
         </ngx-charts-bar-vertical-normalized>
     </ng-container>
 
@@ -334,6 +335,7 @@
             (select)="selected($event)"
             (activate)="activated($event)"
             (deactivate)="deactivated($event)">
+            <ng-template #tooltipTemplate let-model="model"><ng-container *ngTemplateOutlet="shareTooltip; context: { $implicit: model }"></ng-container></ng-template>
         </ngx-charts-bar-horizontal-normalized>
     </ng-container>
 
@@ -801,13 +803,18 @@
     <span class="tooltip-val">{{ pointValue(point) }}</span>
 </ng-template>
 
+<ng-template #shareTooltip let-point>
+    <span class="tooltip-label">{{ pointName(point, ' • ') }}</span>
+    <span class="tooltip-val">{{ pointShare(point) }}</span>
+</ng-template>
+
 <ng-template #bubbleTooltip let-point>
     <span class="tooltip-label">{{ pointName(point) }}</span>
     <span class="tooltip-label">
         {{ chart.xAxisLabel ? chart.xAxisLabel + ': ' : '' }}{{ name(point.x) }}<br>
         {{ chart.yAxisLabel ? chart.yAxisLabel + ': ' : '' }}{{ write(point.y) }}
     </span>
-    <span class="tooltip-val">{{ write(point.r) }}</span>
+    <span class="tooltip-val">{{ bubbleSize(point) }}</span>
 </ng-template>
 
 <ng-template #seriesTooltip let-points>

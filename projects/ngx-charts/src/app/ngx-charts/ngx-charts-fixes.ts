@@ -1,9 +1,9 @@
 import {
   AreaChartComponent, AreaChartNormalizedComponent, AreaChartStackedComponent, AreaComponent, BarComponent, BarHorizontal2DComponent,
   BarHorizontalComponent, BarHorizontalNormalizedComponent, BarHorizontalStackedComponent, BarLabelComponent, BarVertical2DComponent, BarVerticalComponent,
-  BarVerticalNormalizedComponent, BarVerticalStackedComponent, BaseChartComponent, CardComponent, CardSeriesComponent, CountUpDirective, GaugeAxisComponent,
-  HeatCellSeriesComponent, HeatMapComponent, LineChartComponent, PieGridComponent, PolarChartComponent, PolarSeriesComponent, Timeline,
-  TooltipArea, TooltipDirective, XAxisComponent, XAxisTicksComponent, YAxisComponent, count, decimalChecker,
+  BarVerticalNormalizedComponent, BarVerticalStackedComponent, BaseChartComponent, BubbleChartComponent, CardComponent, CardSeriesComponent,
+  CountUpDirective, GaugeAxisComponent, HeatCellSeriesComponent, HeatMapComponent, LineChartComponent, PieGridComponent, PolarChartComponent, PolarSeriesComponent, Timeline,
+  TooltipArea, TooltipDirective, TreeMapCellSeriesComponent, XAxisComponent, XAxisTicksComponent, YAxisComponent, count, decimalChecker, invertColor,
 } from '@swimlane/ngx-charts';
 
 // What ngx-charts itself gets wrong, corrected in its own methods. Importing this file is enough.
@@ -11,6 +11,29 @@ import {
 // A chart was drawn again whenever the window's size changed, also a hidden one, whose texts have no size to make room for.
 // It follows the size of its own place instead (ngx-charts.component.ts, measure).
 BaseChartComponent.prototype['bindWindowResizeEvent'] = () => {};
+
+/** How the numbers of some results are written where ngx-charts has no option for it: values when the script says how, and shares. */
+export const writers = new WeakMap<any[], { value?: (value: number) => string; share: (share: number) => string }>();
+const { ngOnChanges: baseChanges } = BaseChartComponent.prototype;
+BaseChartComponent.prototype.ngOnChanges = function(changes: any) {
+  if (changes.results) {
+    this.writers = writers.get(changes.results.currentValue);
+  }
+  baseChanges.call(this, changes);
+};
+
+// The ends of a scale of colours.
+for (const chart of [
+  AreaChartComponent, AreaChartNormalizedComponent, AreaChartStackedComponent, BarHorizontalComponent, BarHorizontal2DComponent,
+  BarHorizontalNormalizedComponent, BarHorizontalStackedComponent, BarVerticalComponent, BarVertical2DComponent, BarVerticalNormalizedComponent,
+  BarVerticalStackedComponent, BubbleChartComponent, HeatMapComponent, LineChartComponent, PolarChartComponent,
+] as any[]) {
+  const { getLegendOptions } = chart.prototype;
+  chart.prototype.getLegendOptions = function() {
+    const options = getLegendOptions.call(this);
+    return options.scaleType !== 'ordinal' && this.writers?.value ? { ...options, domain: options.domain.map(this.writers.value) } : options;
+  };
+}
 
 /** The order of the names in some results, where the data tells it better than the places the names have in it. */
 export const knownOrders = new WeakMap<any[], string[]>();
@@ -125,6 +148,15 @@ TooltipDirective.prototype.ngOnDestroy = function() {
 // became another name's.
 HeatCellSeriesComponent.prototype.trackBy = (_, cell: any) => JSON.stringify([cell.series, cell.label]);
 
+// A cell with an empty name had none at all, and no cell was drawn.
+const { getCells } = TreeMapCellSeriesComponent.prototype;
+TreeMapCellSeriesComponent.prototype.getCells = function() {
+  for (const cell of this.data.children ?? []) {
+    cell.id = cell.id ?? '';
+  }
+  return getCells.call(this);
+};
+
 /** The new items, each in the object that an item of its name had before: Angular then keeps what it drew for it. */
 function kept(before: any[] = [], after: any[]): any[] {
   const old = [...before];
@@ -137,7 +169,11 @@ function kept(before: any[] = [], after: any[]): any[] {
 // These drew every mark anew when the data changed, which closed its tooltip: a grid's pies, a radar's points, the dots on a line.
 const { getSeries } = PieGridComponent.prototype;
 PieGridComponent.prototype.getSeries = function() {
-  return kept(this.series, getSeries.call(this));
+  const series = getSeries.call(this);
+  // Numbers that count up are written by ngx-charts.
+  return kept(this.series, this.animations || !this.writers ? series : series.map((x, i) => ({
+    ...x, percent: this.writers.share(this.data[i].data.percent), total: this.writers.value?.(x.total) ?? x.total,
+  })));
 };
 const { update: updatePolarSeries } = PolarSeriesComponent.prototype;
 PolarSeriesComponent.prototype.update = function() {
@@ -231,6 +267,19 @@ const { update: updateCards } = CardSeriesComponent.prototype;
 CardSeriesComponent.prototype.update = function() {
   this.medianSize = undefined;
   updateCards.call(this);
+};
+
+// A card without a name had the colour of an empty place.
+const { getCards } = CardSeriesComponent.prototype;
+CardSeriesComponent.prototype.getCards = function() {
+  return getCards.call(this).map(card => {
+    if (card.label || card.data.value === null) {
+      return card;
+    }
+    const ofItsOwn = this.colors.getColor('');
+    const color = this.cardColor || ofItsOwn;
+    return { ...card, color, bandColor: this.bandColor || ofItsOwn, textColor: this.textColor || invertColor(color) };
+  });
 };
 
 // A card's number was also measured by what the card said at that moment: the number before it, when two came shortly after

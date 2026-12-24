@@ -10,6 +10,7 @@ export const component: DraymanComponent = async () => () => <div style={{ width
             { id: 'g', label: 'List<B> of rows' },
             { id: 'h', label: 'x&copy=1 & <b>y</b>' },
             { id: 'e', label: 404, dimension: { width: 80, height: 50 } },
+            { id: 'i', label: '<b>Bold</b> and <i>slanted</i>' },
         ]}
         links={['b', 'c', 'd', 'e'].map(target => ({ source: 'a', target, label: `to <b>${target}</b>` }))}
     />

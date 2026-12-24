@@ -2,7 +2,7 @@ import { AfterViewChecked, AfterViewInit, ChangeDetectorRef, Component, ElementR
 import { TooltipService } from '@swimlane/ngx-charts';
 
 import { DraymanNgxCharts, DraymanNgxChartType } from '../models/ngx-charts-options';
-import { knownOrders } from './ngx-charts-fixes';
+import { knownOrders, writers } from './ngx-charts-fixes';
 
 // Claviz's chart colours (DESIGN.md in claviz-forms-web, "Charts").
 const forest = '#193232', canvas = '#E7E3D9', sage = '#82AD94';
@@ -18,7 +18,25 @@ const isDate = (value: any) => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d
 // A day without a time, such as a DATE from a database: midnight on the engine's clock, which is UTC.
 const isDay = (value: string) => value.endsWith('T00:00:00.000Z');
 
-const hasValue = (item: any) => item.value !== undefined && item.value !== null;
+const has = (value: any) => value !== undefined && value !== null;
+const hasValue = (item: any) => has(item.value);
+
+// Some databases send a number as text, which in a sum is put after the others: 0203612. Another text is no value.
+const asNumber = (value: any) => typeof value !== 'string' ? value ?? undefined : value.trim() && isFinite(+value) ? +value : undefined;
+
+// The data without empty places, the numbers this type of chart draws as numbers, and those that are missing left out.
+const read = (items: any[], type: DraymanNgxChartType): any[] => items.filter(has).map(item => {
+  const result = { ...item };
+  const numbers = type === 'bubble' ? ['value', 'x', 'y', 'r'] : /^(area|line)/.test(type) ? ['value', 'min', 'max'] : ['value'];
+  for (const field of numbers.filter(x => x in item)) {
+    // Along an axis of bubbles there can be dates and names too.
+    result[field] = asNumber(item[field]) ?? (/^[xy]$/.test(field) && item[field] || undefined);
+  }
+  return item.series ? { ...result, series: read(item.series, type) } : result;
+});
+
+// What a drawn point knows besides its data. As symbols they don't reach the component with a click.
+const shareOfBar = Symbol('share'), withoutSize = Symbol('without size');
 
 // Plain bars: a name without a value keeps its place with no bar. ngx-charts fails on a bar without a value, so it gets
 // this one, which draws no bar and which bar labels leave empty.
@@ -144,6 +162,8 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
   // The box the chart fills, and how much of it a legend below takes.
   private size: [number, number] = [0, 0];
   private legendHeight = 0;
+  // The wider number at the ends of a scale of colours.
+  private scaleWidth = 0;
   private resized: ResizeObserver;
   private dark = false;
   // Got options while it was hidden: to be drawn again once it is shown.
@@ -194,13 +214,13 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
   }
 
   /**
-   * The type to draw now: none before the chart has a size, nor for the types that fail without data. It comes from the
+   * The type to draw now: none before the chart has a size, nor for the types that fail without data to draw. It comes from the
    * chart, not from this.type: a page that changes both sets the type before the new data is made ready to draw.
    */
   get drawn(): DraymanNgxChartType | null {
     const { type, view, results } = this.chart ?? {} as DraymanNgxCharts;
     const failsEmpty = type === 'treeMap' || type === 'polarRadar';
-    return view && !(failsEmpty && !results.length) ? type : null;
+    return view && !(failsEmpty && !results.some(x => !x.series || x.series.length)) ? type : null;
   }
 
   ngAfterViewInit() {
@@ -214,8 +234,11 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
     }
     const legend = this.chart?.legendPosition === 'below' ? this.box.nativeElement.querySelector('.chart-legend') : null;
     const height = legend ? Math.ceil(legend.getBoundingClientRect().height) : 0;
-    if (height !== this.legendHeight) {
+    const ends = Array.from(this.box.nativeElement.querySelectorAll('.scale-legend-label span'), x => Math.ceil(x.getBoundingClientRect().width));
+    const scaleWidth = Math.max(0, ...ends);
+    if (height !== this.legendHeight || scaleWidth !== this.scaleWidth) {
       this.legendHeight = height;
+      this.scaleWidth = scaleWidth;
       this.fit();
     }
   }
@@ -255,14 +278,19 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
     if (!this.chart) {
       return;
     }
-    this.chart = { ...this.chart, view: this.view ?? this.fittedView(), legendPosition: this.legendPosition ?? this.fittedLegendPosition() };
+    this.chart = { ...this.chart, view: this.fittedView(), legendPosition: this.legendPosition ?? this.fittedLegendPosition() };
     this.changes.detectChanges();
   }
 
   // ngx-charts draws the plot as high as its view and a legend below under it: the plot gets what the legend leaves.
+  // A scale of colours beside it gets a twelfth of the view: when its numbers need more, the view is smaller by that.
   private fittedView(): [number, number] | undefined {
-    const [width, height] = this.size;
-    return width && height ? [width, Math.max(40, height - this.legendHeight)] : undefined;
+    const [width, height] = this.view ?? this.size;
+    if (!width || !height) {
+      return undefined;
+    }
+    const beside = (this.legendPosition ?? this.fittedLegendPosition()) === 'right' && this.scaleWidth > Math.floor(width / 12);
+    return [beside ? Math.max(40, Math.floor((width - this.scaleWidth) * 12 / 11)) : width, this.view ? height : Math.max(40, height - this.legendHeight)];
   }
 
   private fittedLegendPosition(): 'right' | 'below' {
@@ -322,13 +350,13 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
     return drawn;
   }
 
-  // Dates and numbers that name bars, slices, series … are drawn as text: the text of a name, by the name as given, and
-  // the name as given, by its text.
+  // Dates and numbers that name bars, slices, series … are drawn as text, and a missing name as an empty one: the text of a
+  // name, by the name as given, and the name as given, by its text.
   private texts = new Map<string, string>();
   private given = new Map<string, any>();
 
   private text(name: any): any {
-    const text = isDate(name) || typeof name === 'number' ? this.name(this.date(name)) : name;
+    const text = isDate(name) || typeof name === 'number' ? this.name(this.date(name)) : name ?? '';
     if (text !== name) {
       this.texts.set(String(name), text);
       this.given.set(text, name);
@@ -337,7 +365,7 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
   }
 
   // The data as ngx-charts can draw it: names on a time or number axis as they are, others as text, and no point without
-  // a value.
+  // a value or a place.
   private drawable(results: any[]): any[] {
     this.texts.clear();
     this.given.clear();
@@ -349,13 +377,37 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
     if (this.type === 'verticalBar' || this.type === 'horizontalBar') {
       return results.map(x => ({ ...named(x), value: x.value ?? noValue }));
     }
-    const point = (item: any) => this.type === 'bubble' ? { ...named(item), x: this.date(item.x), y: this.date(item.y) }
-      : /^(area|line)/.test(this.type) ? { ...item, name: this.date(item.name) }
+    const points = [].concat(...results.map(x => x.series ?? []));
+    const names = points.filter(x => hasValue(x) && has(x.name)).map(x => x.name);
+    const alongScale = names.length && (names.every(x => typeof x === 'number') && /^(area|line|polarRadar)/.test(this.type)
+      || names.every(isDate) && /^(area|line)/.test(this.type));
+    const drawn = (item: any) => this.type === 'bubble' ? has(item.x) && has(item.y) : hasValue(item) && (has(item.name) || !alongScale);
+    // A bubble without a size is as small as the smallest one.
+    const sizes = points.map(x => x.r).filter(has);
+    const smallest = sizes.length ? Math.min(...sizes) : 1;
+    const point = (item: any) => this.type === 'bubble'
+      ? { ...named(item), x: this.date(item.x), y: this.date(item.y), ...(!has(item.r) && { r: smallest, [withoutSize]: true }) }
+      : /^(area|line)/.test(this.type) && has(item.name) ? { ...item, name: this.date(item.name) }
       // Numbers around a radar are angles.
       : this.type === 'polarRadar' && typeof item.name === 'number' ? item : named(item);
-    const drawable = results
-      .filter(x => x.series || hasValue(x))
-      .map(x => x.series ? { ...named(x), series: x.series.filter(item => this.type === 'bubble' || hasValue(item)).map(point) } : named(x));
+    // The share a normalized bar shows in its tooltip.
+    const shares = (items: any[]) => {
+      const total = items.reduce((sum, x) => sum + x.value, 0);
+      return items.map(x => ({ ...x, [shareOfBar]: total > 0 ? x.value / total : 0 }));
+    };
+    // Areas on top of each other have one height at each name. Items of the same name, or without one, add up to it.
+    const joined = (items: any[]) => {
+      const byName = new Map<number | string, any>();
+      for (const x of items) {
+        const name = x.name instanceof Date ? +x.name : x.name;
+        byName.set(name, byName.has(name) ? { ...byName.get(name), value: byName.get(name).value + x.value } : x);
+      }
+      return [...byName.values()];
+    };
+    const drawable = results.filter(x => x.series || hasValue(x)).map(x => {
+      const series = x.series?.filter(drawn).map(point);
+      return series ? { ...named(x), series: this.type?.endsWith('BarNormalized') ? shares(series) : /^area./.test(this.type) ? joined(series) : series } : named(x);
+    });
     knownOrders.set(drawable, this.orderOfValues(results));
     return drawable;
   }
@@ -400,6 +452,7 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
 
   private numbers: Intl.NumberFormat;
   private nameNumbers: Intl.NumberFormat;
+  private shares: Intl.NumberFormat;
 
   write(value: any): string {
     return typeof value === 'number' ? this.numbers.format(value + 0) : this.name(value);
@@ -410,14 +463,24 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
   }
 
   /** What a tooltip says: the point's name, after its series in charts with several. */
-  pointName(point: any): string {
-    return [point.series, point.name].map(x => this.name(x)).filter(Boolean).join(', ');
+  pointName(point: any, between = ', '): string {
+    return [point.series, point.name].map(x => this.name(x)).filter(Boolean).join(between);
+  }
+
+  /** What part of its bar a point is, in the tooltips of normalized bars. */
+  pointShare(point: any): string {
+    return this.shares.format(point[shareOfBar]);
+  }
+
+  bubbleSize(point: any): string {
+    return point[withoutSize] ? '' : this.write(point.r);
   }
 
   pointValue({ value, min, max }: any): string {
     const range = min !== undefined && max !== undefined ? ` (${this.write(min)} - ${this.write(max)})`
       : min !== undefined ? ` (\u2265${this.write(min)})` : max !== undefined ? ` (\u2264${this.write(max)})` : '';
-    return this.write(value) + range;
+    // Normalized areas give their share as text, such as "58.06%".
+    return (this.type === 'areaNormalized' && typeof value === 'string' ? this.shares.format(parseFloat(value) / 100) : this.write(value)) + range;
   }
 
   // Tooltips of the types that take text; the other types take the template's.
@@ -433,7 +496,8 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
   private asGiven(point: any): any {
     const given = (name: any) => this.given.has(name) ? this.given.get(name) : name;
     return point && typeof point === 'object'
-      ? { ...point, ...('name' in point && { name: given(point.name) }), ...('series' in point && { series: given(point.series) }) } : point;
+      ? { ...point, ...('name' in point && { name: given(point.name) }), ...('series' in point && { series: given(point.series) }),
+        ...(point[withoutSize] && { r: undefined, radius: undefined }) } : point;
   }
 
   // A name in the legend comes as text.
@@ -467,15 +531,20 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
     this.numbers = this.numberFormat(this.valueFormat);
     // Numbers that name points are often years: 2026, but 12,000.
     this.nameNumbers = this.numberFormat({ maximumSignificantDigits: 15, useGrouping: 'min2' as any });
-    this.readDates(this.results ?? []);
-    const results = this.drawable(this.results ?? []);
+    this.shares = this.numberFormat({ style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const given = read(this.results ?? [], this.type);
+    this.readDates(given);
+    const results = this.drawable(given);
+    const [value, previousValue] = [asNumber(this.value), asNumber(this.previousValue)];
     const isGauge = this.type === 'gauge' || this.type === 'linearGauge';
     // The gauge's own scale grows with a value beyond it and never shrinks back, so it is given one that holds them all.
-    const gaugeValues = (this.type === 'gauge' ? results.map(x => x.value) : [this.value, this.previousValue]).filter(x => typeof x === 'number');
+    const gaugeValues = (this.type === 'gauge' ? results.map(x => x.value) : [value, previousValue]).filter(x => typeof x === 'number');
     const min = isGauge ? Math.min(this.min ?? 0, ...gaugeValues) : this.min;
     const max = isGauge ? Math.max(this.max ?? 100, ...gaugeValues) : this.max;
 
     const written = this.valueFormat || this.locale ? (value: any) => this.write(value) : undefined;
+    const gridShares = this.numberFormat({ style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    writers.set(results, { value: this.type?.endsWith('Normalized') ? undefined : written, share: value => gridShares.format(value) });
     const barLabels = (value: any) => Object.is(value, noValue) ? '' : this.write(value);
     // Ticks as they are, 1 as 1: ngx-charts rounds them all to the decimals of an axis with more ticks than it draws.
     const plain = this.numberFormat({ maximumSignificantDigits: 15 });
@@ -492,7 +561,6 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
 
     // Dates with a time are not cut: their ends tell them apart. Results are along one axis, a heat map's points up the other.
     const tickLength = (items: any[]) => !this.wholeDays && items.some(x => isDate(x.name)) ? 40 : 16;
-    const given = this.results ?? [];
     const points = this.type === 'heatMap' ? [].concat(...given.map(x => x.series ?? [])) : [];
     // A gauge's scale to about three digits of a step: 16.7 and 33.3, but also 0.0005 and 0.001.
     const stepDigits = 2 - Math.floor(Math.log10((max - min) / (this.bigSegments ?? 10)));
@@ -501,11 +569,11 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
     const chart: DraymanNgxCharts = {
       type: this.type,
       results,
-      view: this.view ?? this.fittedView(),
+      view: this.fittedView(),
       legendTitle: this.legendTitle ?? '',
       scheme: this.scheme ?? this.defaultScheme(results),
       // These count their numbers up, starting before they have the format, and never write them in it.
-      animations: ['advancedPie', 'treeMap'].includes(this.type) && written ? false : this.animations ?? true,
+      animations: ['advancedPie', 'pieGrid', 'treeMap'].includes(this.type) && written ? false : this.animations ?? true,
       legend: this.legend ?? false,
       labels: this.labels ?? false,
       customColors: this.customColors?.map(x => ({ ...x, name: String(this.drawnName(x.name)) })),
@@ -573,8 +641,8 @@ export class NgxChartsComponent implements OnChanges, AfterViewInit, AfterViewCh
       referenceLines: this.referenceLines ?? [],
       showRefLabels: this.showRefLabels ?? true,
       baseValue: this.baseValue ?? 'auto',
-      value: this.value ?? 0,
-      previousValue: this.previousValue,
+      value: value ?? 0,
+      previousValue,
       maxRadius: this.maxRadius ?? 10,
       minRadius: this.minRadius ?? 3,
       label: this.label ?? 'Total',
